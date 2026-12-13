@@ -1,0 +1,364 @@
+﻿using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+/// <summary>
+/// Generates the forest from the Lowpoly Trees Cartoon prefabs and renders it with GPU instancing instead of one
+/// GameObject per tree.
+///
+/// - The tree models and material come straight from the imported prefabs (their mesh and material are referenced,
+///   nothing is recreated). The prefabs' own MeshColliders are NOT used: they cover the whole tree, canopy included.
+/// - Variety: several different models, each with its own width/height scale range, plus random stretch, yaw, a slight
+///   lean and a subtle colour tint, so no two neighbouring trees look alike.
+/// - Deterministic: the same seed gives the same forest on every peer, so nothing is networked and the
+///   visuals and collisions match on all four players.
+/// - Rendering: every tree is one instance of its prefab's mesh, drawn in a few instanced calls per camera
+///   (Game view and Scene view, also outside Play mode).
+/// - Collision: only trunk bases collide, as capsules on ONE static object. Canopies never collide, and the trees
+///   are tall enough that their foliage starts above the Wolf's head.
+/// - Layout: an open arena around the spawn points, a dense wall of trees along the plane edge (the boundary),
+///   and between them a forest whose spacing varies with distance and a smooth noise field, so it clumps and
+///   opens up naturally while every gap stays wide enough for a player to walk through.
+/// </summary>
+[ExecuteAlways]
+public class ForestGenerator : MonoBehaviour
+{
+    [System.Serializable]
+    public struct TreeVariant
+    {
+        [Tooltip("Tree prefab from the pack; its mesh and material are rendered.")]
+        public GameObject prefab;
+        [Tooltip("Relative chance of picking this tree.")]
+        public float weight;
+        [Tooltip("Width (x and z) scale range. One random roll picks a point in all the ranges, so wide trees are also tall.")]
+        public float minWidthScale;
+        public float maxWidthScale;
+        [Tooltip("Height (y) scale range.")]
+        public float minHeightScale;
+        public float maxHeightScale;
+        [Tooltip("Trunk collider radius at scale 1 (measured from the mesh).")]
+        public float trunkRadius;
+        [Tooltip("Trunk collider height at scale 1 (the part below the branches).")]
+        public float trunkHeight;
+    }
+
+    [Header("Trees (from Lowpoly Trees Cartoon)")]
+    [SerializeField] private TreeVariant[] variants = new TreeVariant[0];
+
+    [Header("Area (matches the ground plane: 80 x 80)")]
+    [SerializeField] private float halfExtent = 40f;
+    [Tooltip("How far in from the plane edge trees may stand.")]
+    [SerializeField] private float edgeInset = 1.5f;
+    [Tooltip("Nothing grows within this distance of the centre: the spawn arena.")]
+    [SerializeField] private float clearRadius = 14f;
+    [Tooltip("Distance over which the forest thickens from the arena edge to full density.")]
+    [SerializeField] private float fadeWidth = 16f;
+
+    [Header("Distribution")]
+    [SerializeField] private int seed = 20260;
+    [Tooltip("Centre-to-centre spacing in the densest forest.")]
+    [SerializeField] private float denseSpacing = 2.4f;
+    [Tooltip("Centre-to-centre spacing where the forest is thinnest (near the arena / in noise clearings).")]
+    [SerializeField] private float sparseSpacing = 5.5f;
+    [Tooltip("Width of the boundary wall of trees along the plane edge.")]
+    [SerializeField] private float wallWidth = 3.5f;
+    [Tooltip("Spacing inside the boundary wall (tighter, so it works as a wall).")]
+    [SerializeField] private float wallSpacing = 2f;
+    [SerializeField] private float noiseScale = 0.07f;
+    [SerializeField] private int maxTrees = 900;
+    [SerializeField] private int maxAttempts = 120000;
+
+    [Header("Variation")]
+    [Tooltip("Random extra stretch of width and height (0.12 = +/- 12%), on top of the scale ranges.")]
+    [SerializeField] private float stretchVariation = 0.12f;
+    [Tooltip("Largest random lean away from vertical, in degrees.")]
+    [SerializeField] private float maxLeanDegrees = 3f;
+    [Tooltip("Colour multipliers; each tree gets one at random (subtle shade differences).")]
+    [SerializeField] private Color[] tints = { Color.white, new Color(0.86f, 0.92f, 0.86f), new Color(1f, 1f, 0.88f) };
+
+    [Header("Collision")]
+    [SerializeField] private bool trunkColliders = true;
+
+    private const int MaxInstancesPerCall = 1023;
+
+    private readonly List<Vector2> positions = new List<Vector2>();   // trunk centres (x, z)
+    private readonly List<float> radii = new List<float>();           // trunk collider radii
+
+    // One batch of instances per (tree variant, tint).
+    private class Batch
+    {
+        public Mesh mesh;
+        public Material[] materials;          // per submesh (instancing-enabled, tinted copies)
+        public Matrix4x4[] matrices = new Matrix4x4[0];
+    }
+    private Batch[] batches = new Batch[0];
+    private readonly List<Material> createdMaterials = new List<Material>();
+
+    private GameObject colliderHolder;
+    private bool generated;
+
+    /// <summary>Trunk centres on the ground plane (x, z). Used by the grass to stay away from tree bases.</summary>
+    public IReadOnlyList<Vector2> TrunkPositions { get { EnsureGenerated(); return positions; } }
+    public IReadOnlyList<float> TrunkRadii { get { EnsureGenerated(); return radii; } }
+    public float HalfExtent => halfExtent;
+    public float ClearRadius => clearRadius;
+
+    private void OnEnable()
+    {
+        Generate();
+        RenderPipelineManager.beginCameraRendering += OnBeginCameraRendering;
+    }
+
+    private void OnDisable()
+    {
+        RenderPipelineManager.beginCameraRendering -= OnBeginCameraRendering;
+        ReleaseRuntimeObjects();
+        generated = false;
+    }
+
+    private void OnValidate()
+    {
+#if UNITY_EDITOR
+        // Re-generate when a value changes in the Inspector. Assets may not be destroyed immediately inside
+        // OnValidate, so this runs right after it.
+        UnityEditor.EditorApplication.delayCall += () =>
+        {
+            if (this != null && isActiveAndEnabled && generated) Generate();
+        };
+#endif
+    }
+
+    public void EnsureGenerated()
+    {
+        if (!generated) Generate();
+    }
+
+    // ------------------------------------------------------------------ generation
+
+    private void Generate()
+    {
+        ReleaseRuntimeObjects();
+        positions.Clear();
+        radii.Clear();
+
+        if (variants == null || variants.Length == 0) { generated = true; return; }
+        int tintCount = Mathf.Max(1, tints != null ? tints.Length : 0);
+        PrepareBatches(tintCount);
+
+        float totalWeight = 0f;
+        foreach (var v in variants) totalWeight += Mathf.Max(0f, v.weight);
+        if (totalWeight <= 0f) { generated = true; return; }
+
+        var rng = new System.Random(seed);
+        var spacings = new List<float>();
+        var variantOf = new List<int>();
+        var tintOf = new List<int>();
+        var scales = new List<Vector3>();
+        var rotations = new List<Quaternion>();
+
+        float cell = Mathf.Max(sparseSpacing, wallSpacing); // grid cell >= any spacing, so ±1 cell covers all neighbours
+        var grid = new Dictionary<Vector2Int, List<int>>();
+        float lo = -halfExtent + edgeInset, hi = halfExtent - edgeInset;
+
+        for (int attempt = 0; attempt < maxAttempts && positions.Count < maxTrees; attempt++)
+        {
+            float x = Mathf.Lerp(lo, hi, (float)rng.NextDouble());
+            float z = Mathf.Lerp(lo, hi, (float)rng.NextDouble());
+
+            float r = Mathf.Sqrt(x * x + z * z);
+            if (r < clearRadius) continue; // keep the spawn arena open
+
+            float spacing = SpacingAt(x, z, r);
+
+            // Reject if too close to an existing tree (blue-noise style: random but evenly spread).
+            var key = new Vector2Int(Mathf.FloorToInt(x / cell), Mathf.FloorToInt(z / cell));
+            bool tooClose = false;
+            for (int gx = -1; gx <= 1 && !tooClose; gx++)
+            {
+                for (int gz = -1; gz <= 1 && !tooClose; gz++)
+                {
+                    if (!grid.TryGetValue(new Vector2Int(key.x + gx, key.y + gz), out var list)) continue;
+                    foreach (int i in list)
+                    {
+                        float required = 0.5f * (spacing + spacings[i]);
+                        float dx = positions[i].x - x, dz = positions[i].y - z;
+                        if (dx * dx + dz * dz < required * required) { tooClose = true; break; }
+                    }
+                }
+            }
+            if (tooClose) continue;
+
+            int index = positions.Count;
+            positions.Add(new Vector2(x, z));
+            spacings.Add(spacing);
+
+            int variant = PickVariant(rng.NextDouble() * totalWeight);
+            var tv = variants[variant];
+
+            float t = (float)rng.NextDouble();                                   // one roll: wide trees are tall trees
+            float widthStretch = 1f + ((float)rng.NextDouble() * 2f - 1f) * stretchVariation;
+            float heightStretch = 1f + ((float)rng.NextDouble() * 2f - 1f) * stretchVariation;
+            float width = Mathf.Lerp(tv.minWidthScale, tv.maxWidthScale, t) * widthStretch;
+            float height = Mathf.Lerp(tv.minHeightScale, tv.maxHeightScale, t) * heightStretch;
+            float yaw = (float)rng.NextDouble() * 360f;
+            float leanX = ((float)rng.NextDouble() * 2f - 1f) * maxLeanDegrees;
+            float leanZ = ((float)rng.NextDouble() * 2f - 1f) * maxLeanDegrees;
+            int tint = Mathf.Min(tintCount - 1, (int)(rng.NextDouble() * tintCount));
+
+            variantOf.Add(variant);
+            tintOf.Add(tint);
+            scales.Add(new Vector3(width, height, width));
+            rotations.Add(Quaternion.Euler(leanX, yaw, leanZ));
+            radii.Add(tv.trunkRadius * width);
+
+            if (!grid.TryGetValue(key, out var bucket)) grid[key] = bucket = new List<int>();
+            bucket.Add(index);
+        }
+
+        BuildMatrices(variantOf, tintOf, scales, rotations, tintCount);
+        if (Application.isPlaying && trunkColliders) CreateColliders(variantOf, scales);
+        generated = true;
+    }
+
+    private int PickVariant(double roll)
+    {
+        for (int i = 0; i < variants.Length; i++)
+        {
+            roll -= Mathf.Max(0f, variants[i].weight);
+            if (roll < 0.0) return i;
+        }
+        return variants.Length - 1;
+    }
+
+    /// <summary>Wanted centre-to-centre spacing at a point: tight in the boundary wall, otherwise varies with distance and noise.</summary>
+    private float SpacingAt(float x, float z, float r)
+    {
+        float edgeDistance = halfExtent - Mathf.Max(Mathf.Abs(x), Mathf.Abs(z));
+        if (edgeDistance < wallWidth) return wallSpacing;
+
+        float ramp = Mathf.SmoothStep(0f, 1f, (r - clearRadius) / Mathf.Max(0.01f, fadeWidth)); // 0 at the arena, 1 further out
+        float noise = Mathf.PerlinNoise(x * noiseScale + 37.1f, z * noiseScale + 91.7f);          // clumps and clearings
+        float density = Mathf.Clamp01(ramp * Mathf.Lerp(0.45f, 1.15f, noise));
+        return Mathf.Lerp(sparseSpacing, denseSpacing, density);
+    }
+
+    /// <summary>For each variant and tint: the prefab's mesh plus instancing-enabled, tinted copies of its material.</summary>
+    private void PrepareBatches(int tintCount)
+    {
+        batches = new Batch[variants.Length * tintCount];
+
+        for (int v = 0; v < variants.Length; v++)
+        {
+            var prefab = variants[v].prefab;
+            if (prefab == null) continue;
+
+            var filter = prefab.GetComponent<MeshFilter>();
+            var renderer = prefab.GetComponent<MeshRenderer>();
+            if (filter == null || renderer == null || filter.sharedMesh == null) continue;
+
+            var shared = renderer.sharedMaterials;
+            for (int t = 0; t < tintCount; t++)
+            {
+                var batch = new Batch { mesh = filter.sharedMesh, materials = new Material[Mathf.Max(1, filter.sharedMesh.subMeshCount)] };
+                for (int s = 0; s < batch.materials.Length; s++)
+                    batch.materials[s] = CreateTintedCopy(shared.Length > 0 ? shared[Mathf.Min(s, shared.Length - 1)] : null, tints != null && tints.Length > 0 ? tints[t] : Color.white);
+                batches[v * tintCount + t] = batch;
+            }
+        }
+    }
+
+    private Material CreateTintedCopy(Material source, Color tint)
+    {
+        if (source == null) return null;
+
+        // The pack's own material is never modified; every draw uses a hidden copy.
+        var copy = new Material(source) { enableInstancing = true, hideFlags = HideFlags.HideAndDontSave };
+        if (copy.HasProperty("_BaseColor")) copy.SetColor("_BaseColor", copy.GetColor("_BaseColor") * tint);
+        createdMaterials.Add(copy);
+        return copy;
+    }
+
+    private void BuildMatrices(List<int> variantOf, List<int> tintOf, List<Vector3> scales, List<Quaternion> rotations, int tintCount)
+    {
+        var lists = new List<Matrix4x4>[batches.Length];
+        for (int i = 0; i < lists.Length; i++) lists[i] = new List<Matrix4x4>();
+
+        var local2World = transform.localToWorldMatrix;
+        for (int i = 0; i < positions.Count; i++)
+        {
+            var p = positions[i];
+            lists[variantOf[i] * tintCount + tintOf[i]].Add(local2World * Matrix4x4.TRS(new Vector3(p.x, 0f, p.y), rotations[i], scales[i]));
+        }
+
+        for (int i = 0; i < batches.Length; i++)
+            if (batches[i] != null) batches[i].matrices = lists[i].ToArray();
+    }
+
+    private void CreateColliders(List<int> variantOf, List<Vector3> scales)
+    {
+        colliderHolder = new GameObject("ForestTrunkColliders") { hideFlags = HideFlags.DontSave };
+        colliderHolder.transform.SetParent(transform, false); // one static object carries every trunk collider
+        colliderHolder.isStatic = true;
+
+        for (int i = 0; i < positions.Count; i++)
+        {
+            var tv = variants[variantOf[i]];
+            float radius = radii[i];
+            float height = Mathf.Max(tv.trunkHeight * scales[i].y, radius * 2f);
+
+            var capsule = colliderHolder.AddComponent<CapsuleCollider>();
+            capsule.direction = 1; // Y axis
+            capsule.radius = radius;
+            capsule.height = height;
+            capsule.center = new Vector3(positions[i].x, height * 0.5f, positions[i].y);
+        }
+    }
+
+    private void ReleaseRuntimeObjects()
+    {
+        foreach (var m in createdMaterials) DestroyInstance(m);
+        createdMaterials.Clear();
+        batches = new Batch[0];
+        if (colliderHolder != null) { DestroyInstance(colliderHolder); colliderHolder = null; }
+    }
+
+    private static void DestroyInstance(Object obj)
+    {
+        if (obj == null) return;
+        if (Application.isPlaying) Destroy(obj); else DestroyImmediate(obj);
+    }
+
+    // ------------------------------------------------------------------ rendering
+
+    private void OnBeginCameraRendering(ScriptableRenderContext context, Camera cam)
+    {
+        if (!generated) return;
+        if (cam.cameraType != CameraType.Game && cam.cameraType != CameraType.SceneView) return;
+
+        var bounds = new Bounds(transform.position + new Vector3(0f, 14f, 0f), new Vector3(halfExtent * 2f + 20f, 50f, halfExtent * 2f + 20f));
+        foreach (var batch in batches)
+        {
+            if (batch == null || batch.mesh == null || batch.matrices.Length == 0) continue;
+            for (int s = 0; s < batch.materials.Length; s++)
+                Draw(batch.mesh, s, batch.materials[s], batch.matrices, cam, bounds);
+        }
+    }
+
+    private void Draw(Mesh mesh, int submesh, Material material, Matrix4x4[] instanceData, Camera cam, Bounds bounds)
+    {
+        if (material == null) return;
+
+        var rp = new RenderParams(material)
+        {
+            camera = cam,                       // only this camera, otherwise every camera would draw it again
+            layer = gameObject.layer,
+            shadowCastingMode = ShadowCastingMode.On,
+            receiveShadows = true,
+            worldBounds = bounds
+        };
+
+        int count = instanceData.Length;
+        for (int start = 0; start < count; start += MaxInstancesPerCall)
+            Graphics.RenderMeshInstanced(rp, mesh, submesh, instanceData, Mathf.Min(MaxInstancesPerCall, count - start), start);
+    }
+}

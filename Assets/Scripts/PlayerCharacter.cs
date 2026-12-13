@@ -14,6 +14,8 @@ public class PlayerCharacter : NetworkBehaviour
     {
         public string displayName;
         public Material material;
+        [Tooltip("True: this character is driven by WolfController instead of FirstPersonController.")]
+        public bool usesWolfController;
     }
 
     [SerializeField] private Option[] options = new Option[4];
@@ -46,6 +48,12 @@ public class PlayerCharacter : NetworkBehaviour
         bodyRenderer.enabled = chosen;
         if (chosen && options[selected.Value].material != null)
             bodyRenderer.sharedMaterial = options[selected.Value].material;
+
+        // Exactly one controller runs per player. This happens on every copy (owner and remote), so remote
+        // players are sized/crouched by the same controller as on their own screen.
+        bool wolf = chosen && options[selected.Value].usesWolfController;
+        if (TryGetComponent(out FirstPersonController pig)) pig.enabled = !wolf;
+        if (TryGetComponent(out WolfController wolfController)) wolfController.enabled = wolf;
     }
 
     [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]

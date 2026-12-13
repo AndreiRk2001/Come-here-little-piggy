@@ -163,12 +163,12 @@ public class FirstPersonController : NetworkBehaviour
     {
         if (!lockCursor) return;
         var keyboard = Keyboard.current;
-        var mouse = Mouse.current;
 
+        // Esc toggles the pause menu (drawn by NetworkMenu). A click no longer re-locks the cursor,
+        // otherwise clicking the menu's buttons would lock the cursor before the click registered;
+        // the menu's Resume button (or Esc again) locks it.
         if (keyboard != null && keyboard.escapeKey.wasPressedThisFrame)
-            SetCursorLocked(false);
-        else if (mouse != null && mouse.leftButton.wasPressedThisFrame && Cursor.lockState != CursorLockMode.Locked)
-            SetCursorLocked(true);
+            SetCursorLocked(Cursor.lockState != CursorLockMode.Locked);
     }
 
     private void HandleLook()

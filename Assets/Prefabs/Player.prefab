@@ -228,6 +228,10 @@ GameObject:
   - component: {fileID: 5593605983018444892}
   - component: {fileID: 6307011351835011219}
   - component: {fileID: 3552143662162792219}
+  - component: {fileID: 4771441837257275400}
+  - component: {fileID: 1884089904382073919}
+  - component: {fileID: 6911342717665319364}
+  - component: {fileID: 5991215074327218420}
   m_Layer: 0
   m_Name: Player
   m_TagString: Untagged
@@ -401,10 +405,92 @@ MonoBehaviour:
   options:
   - displayName: The Wolf
     material: {fileID: 2100000, guid: aee5cc84443524347bd6b9842f528b06, type: 2}
+    usesWolfController: 1
   - displayName: Nif-Nif
     material: {fileID: 2100000, guid: 2523269bd5876974a92b6dda455514d3, type: 2}
+    usesWolfController: 0
   - displayName: Nuf-Nuf
     material: {fileID: 2100000, guid: 9d66fa0d3ce3c77449076a4eabac77be, type: 2}
+    usesWolfController: 0
   - displayName: Naf-Naf
     material: {fileID: 2100000, guid: f51059a984e817d449b0437ddebc3e52, type: 2}
+    usesWolfController: 0
   bodyRenderer: {fileID: 7034486579675966537}
+--- !u!114 &4771441837257275400
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7346310242237848648}
+  m_Enabled: 0
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 5d12a6b82ef5c33479705bcd4f89034a, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::WolfController
+  ShowTopMostFoldoutHeaderGroup: 1
+  cameraRoot: {fileID: 7629164884719103829}
+  playerCamera: {fileID: 7638073667192994322}
+  bodyVisual: {fileID: 55665775186764334}
+  heightScale: 2
+  widthScale: 1.15
+  walkSpeed: 5
+  jumpHeight: 1.2
+  gravity: -20
+  sprintMultiplier: 1.25
+  sprintFovBoost: 12
+  fovChangeSpeed: 8
+  crouchSpeedMultiplier: 0.85
+  crouchHeightFactor: 0.5
+  crouchTransitionSpeed: 10
+  mouseSensitivity: 0.1
+  maxLookAngle: 85
+  lockCursor: 1
+--- !u!114 &1884089904382073919
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7346310242237848648}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4649596c8f099094cbee597b5701a47e, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::Health
+  ShowTopMostFoldoutHeaderGroup: 1
+  maxHealth: 100
+--- !u!114 &6911342717665319364
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7346310242237848648}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 12b458d11a9c7674c82c6ad79eaa7aff, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::HealthBarUI
+  barWidth: 280
+  barHeight: 28
+  margin: 24
+--- !u!114 &5991215074327218420
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7346310242237848648}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e3b328cae019d954f8316df63bfa50d6, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::WolfAttack
+  ShowTopMostFoldoutHeaderGroup: 1
+  damage: 20
+  cooldown: 1
+  slashSize: {x: 3, y: 1, z: 1.4}
+  slashForward: 1.7
+  slashHeightAboveFeet: 1
+  slashVisibleSeconds: 0.2
