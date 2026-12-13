@@ -22,9 +22,6 @@ public class PlayerCharacter : NetworkBehaviour
     // -1 = nothing chosen yet. Only the server writes it.
     private readonly NetworkVariable<int> selected = new NetworkVariable<int>(-1);
 
-    private static PlayerCharacter[] cache = new PlayerCharacter[0];
-    private static float cacheTime = -1f;
-
     public bool HasChosen => selected.Value >= 0;
     public int Selected => selected.Value;
 
@@ -61,23 +58,24 @@ public class PlayerCharacter : NetworkBehaviour
         selected.Value = index;
     }
 
+    /// <summary>
+    /// True if another currently spawned player already holds this character.
+    /// Reads the network's live list of spawned objects (no static state), so it is always
+    /// current, also on the first frame of a new Play session when domain reload is disabled.
+    /// A disconnected player's object is despawned, which frees their character automatically.
+    /// </summary>
     private bool IsTaken(int index)
     {
-        foreach (var other in AllPlayers())
-            if (other != this && other.IsSpawned && other.Selected == index)
-                return true;
-        return false;
-    }
+        var manager = NetworkManager;
+        if (manager == null || manager.SpawnManager == null) return false;
 
-    private static PlayerCharacter[] AllPlayers()
-    {
-        // Cheap cache so OnGUI (called several times per frame) doesn't search every call.
-        if (Time.unscaledTime - cacheTime > 0.2f)
+        foreach (var networkObject in manager.SpawnManager.SpawnedObjectsList)
         {
-            cache = FindObjectsByType<PlayerCharacter>(FindObjectsSortMode.None);
-            cacheTime = Time.unscaledTime;
+            if (networkObject == null || !networkObject.IsSpawned) continue;
+            if (networkObject.TryGetComponent(out PlayerCharacter other) && other != this && other.Selected == index)
+                return true;
         }
-        return cache;
+        return false;
     }
 
     // ---------------------------------------------------------------- UI
@@ -136,7 +134,7 @@ public class PlayerCharacter : NetworkBehaviour
             GUI.DrawTexture(rect, Texture2D.whiteTexture);
             GUI.color = Color.white;
 
-            string label = options[i].displayName + (taken ? "\n(taken)" : "");
+            string label = options[i].displayName + (taken ? "\nTaken" : "");
             GUI.Label(new Rect(rect.x - gap * 0.5f, rect.yMax + 10f, rect.width + gap, 60f), label, nameStyle);
 
             if (!taken && GUI.Button(rect, GUIContent.none, GUIStyle.none))
