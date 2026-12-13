@@ -119,8 +119,9 @@ public class FirstPersonController : NetworkBehaviour
         if (playerCamera != null) playerCamera.enabled = local;
         if (audioListener != null) audioListener.enabled = local;
 
-        // Remote players are moved by the network transform, not by the controller.
-        if (controller != null) controller.enabled = local;
+        // The CharacterController stays enabled on every copy: it is the player's physical collider,
+        // so remote players block movement and can be hit by raycasts. Only the owner calls Move();
+        // remote copies are positioned by the network transform and the collider simply follows.
 
         if (local)
         {
@@ -246,7 +247,9 @@ public class FirstPersonController : NetworkBehaviour
         float height = standHeight * factor;
         float drop = (standHeight - height) * 0.5f; // keeps the feet where they are
 
-        if (isLocalPlayer && controller != null)
+        // Resize the collider on every copy (not just the owner's) so remote hitboxes crouch too.
+        // Skip the write when nothing changed to avoid touching physics every frame.
+        if (controller != null && !Mathf.Approximately(controller.height, height))
         {
             controller.height = height;
             controller.center = new Vector3(controller.center.x, standCenterY - drop, controller.center.z);
