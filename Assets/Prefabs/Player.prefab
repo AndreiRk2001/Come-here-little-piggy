@@ -232,6 +232,8 @@ GameObject:
   - component: {fileID: 1884089904382073919}
   - component: {fileID: 6911342717665319364}
   - component: {fileID: 5991215074327218420}
+  - component: {fileID: 4087175216159908582}
+  - component: {fileID: 6927954182526728558}
   m_Layer: 0
   m_Name: Player
   m_TagString: Untagged
@@ -304,7 +306,7 @@ MonoBehaviour:
   sprintMultiplier: 1.25
   sprintFovBoost: 12
   fovChangeSpeed: 8
-  crouchSpeedMultiplier: 0.85
+  crouchSpeedMultiplier: 0.8
   crouchHeightFactor: 0.5
   crouchTransitionSpeed: 10
   mouseSensitivity: 0.1
@@ -494,3 +496,29 @@ MonoBehaviour:
   slashForward: 1.7
   slashHeightAboveFeet: 1
   slashVisibleSeconds: 0.2
+--- !u!114 &4087175216159908582
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7346310242237848648}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1468b404c3d3cf84caf002768d0e672d, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::Inventory
+  ShowTopMostFoldoutHeaderGroup: 1
+--- !u!114 &6927954182526728558
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7346310242237848648}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2cdb2c4cba4b00c409ed0e84db8a4509, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::ResourceGatherer
+  ShowTopMostFoldoutHeaderGroup: 1

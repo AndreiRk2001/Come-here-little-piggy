@@ -33,8 +33,8 @@ public class FirstPersonController : NetworkBehaviour
     [SerializeField] private float fovChangeSpeed = 8f;
 
     [Header("Crouch")]
-    [Tooltip("Speed multiplier while crouching (0.85 = -15%).")]
-    [SerializeField] private float crouchSpeedMultiplier = 0.85f;
+    [Tooltip("Speed multiplier while crouching (0.8 = -20%).")]
+    [SerializeField] private float crouchSpeedMultiplier = 0.8f;
     [Tooltip("Fraction of the standing height while crouched (0.5 = half size).")]
     [SerializeField] private float crouchHeightFactor = 0.5f;
     [SerializeField] private float crouchTransitionSpeed = 10f;

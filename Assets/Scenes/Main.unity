@@ -578,6 +578,110 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &735219824
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 735219826}
+  - component: {fileID: 735219825}
+  - component: {fileID: 735219827}
+  m_Layer: 0
+  m_Name: ResourceField
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &735219825
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 735219824}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Unity.Netcode.Runtime::Unity.Netcode.NetworkObject
+  GlobalObjectIdHash: 1636578078
+  InScenePlacedSourceGlobalObjectIdHash: 0
+  GhostObject: {fileID: 0}
+  HasGhost: 0
+  HadBridge: 0
+  m_InScenePlacedDisabledByDefault: 0
+  DeferredDespawnTick: 0
+  Ownership: 1
+  AlwaysReplicateAsRoot: 0
+  SynchronizeTransform: 1
+  m_InScenePlaced: 1
+  ActiveSceneSynchronization: 0
+  SceneMigrationSynchronization: 0
+  SpawnWithObservers: 1
+  DontDestroyWithOwner: 0
+  AutoObjectParentSync: 1
+  SyncOwnerTransformWhenParented: 1
+  AllowOwnerToParent: 0
+  NetworkObjectBridge: {fileID: 0}
+--- !u!4 &735219826
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 735219824}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &735219827
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 735219824}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6c26bc07f2557b0449d06d472dbdb95c, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::ResourceField
+  ShowTopMostFoldoutHeaderGroup: 1
+  forest: {fileID: 1967714766}
+  woodMaterial: {fileID: 2100000, guid: 9d66fa0d3ce3c77449076a4eabac77be, type: 2}
+  stoneMaterial: {fileID: 2100000, guid: aee5cc84443524347bd6b9842f528b06, type: 2}
+  hayMaterial: {fileID: 2100000, guid: 2523269bd5876974a92b6dda455514d3, type: 2}
+  twigCount: {x: 90, y: 130}
+  pebbleCount: {x: 70, y: 110}
+  logCount: {x: 12, y: 20}
+  rockCount: {x: 10, y: 18}
+  hayBundleCount: {x: 20, y: 40}
+  hayPileCount: {x: 8, y: 14}
+  halfExtent: 37
+  spawnCircleRadius: 3
+  spawnClearRadius: 2.5
+  interactDistance: 3
+  smallGatherSeconds: 4
+  largeGatherSeconds: 8
+  serverDistanceTolerance: 1.8
+  twigWood: {x: 1, y: 2}
+  pebbleStone: {x: 1, y: 2}
+  logWood: 5
+  rockStone: 5
+  hayBundleHay: {x: 1, y: 2}
+  hayPileHay: 5
+  largeCharges: 3
+  smallRespawnSeconds: 60
+  largeRespawnSeconds: 60
+  respawnPlayerClearance: 1.2
 --- !u!1 &1421986908
 GameObject:
   m_ObjectHideFlags: 0
@@ -849,3 +953,4 @@ SceneRoots:
   - {fileID: 480126403}
   - {fileID: 1995548578}
   - {fileID: 458257747}
+  - {fileID: 735219826}
