@@ -1,0 +1,109 @@
+using Unity.Netcode;
+using UnityEngine;
+
+/// <summary>
+/// Death screen and revive. "Dead" is simply "health is 0": health is server-written and replicated, so the
+/// server decides when a player dies and every copy of the player knows it.
+///
+/// While dead the movement controllers, gathering and building all refuse to act (they check Health.IsAlive,
+/// on the server too where it matters). Only the dead player's own client shows the screen.
+///
+/// REVIVE (a temporary testing feature) is a complete fresh start, decided by the server: full health, empty
+/// inventory, back to the player's designated spawn point, no invulnerability. DISCONNECT reuses the existing
+/// NetworkMenu.Disconnect(); there is no second implementation.
+/// </summary>
+public class DeathSystem : NetworkBehaviour
+{
+    [SerializeField] private string deathMessage = "The wolf ate you!";
+    [Tooltip("The server ignores a second revive request arriving within this many seconds.")]
+    [SerializeField] private float reviveCooldown = 1f;
+
+    private Health health;
+    private PlayerCharacter character;
+    private Inventory inventory;
+    private FirstPersonController movement;
+    private NetworkMenu menu;
+    private float lastReviveTime = -999f;
+    private GUIStyle titleStyle, buttonStyle;
+
+    /// <summary>True when this player has a character and 0 HP. Same answer on every peer.</summary>
+    public bool IsDead => IsSpawned && character != null && character.HasChosen && health != null && !health.IsAlive;
+
+    private void Awake()
+    {
+        health = GetComponent<Health>();
+        character = GetComponent<PlayerCharacter>();
+        inventory = GetComponent<Inventory>();
+        movement = GetComponent<FirstPersonController>();
+    }
+
+    public override void OnNetworkSpawn() => health.Changed += OnHealthChanged;
+    public override void OnNetworkDespawn() => health.Changed -= OnHealthChanged;
+
+    private void OnHealthChanged(int previous, int now)
+    {
+        if (!IsOwner) return;
+        if (now <= 0 && previous > 0) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; }   // show the death screen
+        if (now > 0 && previous <= 0) { Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false; } // back to playing
+    }
+
+    private void Update()
+    {
+        // Keep the mouse free while the death screen is up (nothing else may re-lock it).
+        if (IsOwner && IsDead && Cursor.lockState != CursorLockMode.None) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; }
+    }
+
+    // ------------------------------------------------------------------ server
+
+    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+    private void ReviveRpc()
+    {
+        // Only a dead player can be revived, and not twice in a row: a revive on a living player is ignored.
+        if (health.IsAlive) return;
+        if (Time.time - lastReviveTime < reviveCooldown) return;
+        lastReviveTime = Time.time;
+
+        health.ServerRevive();                 // HP back to 100 (no invulnerability)
+        if (inventory != null) inventory.ServerResetAll();   // Wood, Stone and Hay back to 0
+        RespawnRpc();                          // the owner moves their own player (movement is owner-driven)
+    }
+
+    [Rpc(SendTo.Owner)]
+    private void RespawnRpc()
+    {
+        if (movement != null) movement.RespawnAtSpawnPoint();
+    }
+
+    // ------------------------------------------------------------------ UI (dead player only)
+
+    private void OnGUI()
+    {
+        if (!IsOwner || !IsDead) return;
+
+        GUI.depth = -100;
+        float scale = Mathf.Clamp(Screen.height / 1080f, 1f, 2f);
+
+        var prev = GUI.color;
+        GUI.color = new Color(0.25f, 0f, 0f, 0.82f);
+        GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture);
+        GUI.color = prev;
+
+        if (titleStyle == null) titleStyle = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
+        titleStyle.fontSize = Mathf.RoundToInt(54f * scale);
+        titleStyle.normal.textColor = new Color(0f, 0f, 0f, 0.9f);
+        var title = new Rect(0, Screen.height * 0.28f, Screen.width, 90f * scale);
+        GUI.Label(new Rect(title.x + 3f, title.y + 3f, title.width, title.height), deathMessage, titleStyle);
+        titleStyle.normal.textColor = new Color(1f, 0.25f, 0.2f);
+        GUI.Label(title, deathMessage, titleStyle);
+
+        if (buttonStyle == null) buttonStyle = new GUIStyle(GUI.skin.button) { fontStyle = FontStyle.Bold };
+        buttonStyle.fontSize = Mathf.RoundToInt(24f * scale);
+        float w = 300f * scale, h = 64f * scale, x = (Screen.width - w) * 0.5f, y = Screen.height * 0.45f;
+        if (GUI.Button(new Rect(x, y, w, h), "REVIVE", buttonStyle)) ReviveRpc();
+        if (GUI.Button(new Rect(x, y + h + 16f * scale, w, h), "DISCONNECT", buttonStyle))
+        {
+            if (menu == null) menu = FindAnyObjectByType<NetworkMenu>();
+            if (menu != null) menu.Disconnect();   // the existing disconnect: host shuts the session down, a client leaves alone
+        }
+    }
+}

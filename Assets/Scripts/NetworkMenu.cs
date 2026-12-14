@@ -141,7 +141,11 @@ public class NetworkMenu : MonoBehaviour
         string leaveLabel = nm.IsHost ? "Close session" : "Disconnect";
 
         bool chosen = TryGetLocalCharacter(nm, out var local) && local.HasChosen;
-        bool paused = chosen && Cursor.lockState != CursorLockMode.Locked; // Esc frees the cursor
+        // Esc frees the cursor (pause menu), but not while the build menu is what freed it.
+        bool buildMenuOpen = local != null && local.TryGetComponent(out BuildSystem build) && build.MenuOpen;
+        // ...and not while the death screen (which has its own Disconnect button) is up.
+        bool dead = local != null && local.TryGetComponent(out DeathSystem death) && death.IsDead;
+        bool paused = chosen && Cursor.lockState != CursorLockMode.Locked && !buildMenuOpen && !dead;
 
         if (paused)
         {

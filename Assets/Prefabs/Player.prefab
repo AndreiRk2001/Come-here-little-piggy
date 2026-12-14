@@ -234,6 +234,10 @@ GameObject:
   - component: {fileID: 5991215074327218420}
   - component: {fileID: 4087175216159908582}
   - component: {fileID: 6927954182526728558}
+  - component: {fileID: 2825592720024533941}
+  - component: {fileID: 6248137849130596877}
+  - component: {fileID: 6714416588870424693}
+  - component: {fileID: 5057275734667852653}
   m_Layer: 0
   m_Name: Player
   m_TagString: Untagged
@@ -492,10 +496,16 @@ MonoBehaviour:
   ShowTopMostFoldoutHeaderGroup: 1
   damage: 20
   cooldown: 1
-  slashSize: {x: 3, y: 1, z: 1.4}
+  pieceSize: {x: 0.4, y: 2.3, z: 1.4}
+  pieceSpacing: 0.9
+  pieceStaggerY: 0.25
+  pieceRollDegrees: -38
+  clawTexture: {fileID: 2800000, guid: 43e5c9274d2059b4a97489329a830c97, type: 3}
+  clawVisualSize: {x: 3.3, y: 3.3}
   slashForward: 1.7
-  slashHeightAboveFeet: 1
-  slashVisibleSeconds: 0.2
+  slashHeightAboveFeet: 1.1
+  clawRevealSeconds: 0.15
+  clawHoldSeconds: 0.1
 --- !u!114 &4087175216159908582
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -509,6 +519,8 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Inventory
   ShowTopMostFoldoutHeaderGroup: 1
+  allowCreativeMode: 1
+  creativeKey: 25
 --- !u!114 &6927954182526728558
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -522,3 +534,79 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::ResourceGatherer
   ShowTopMostFoldoutHeaderGroup: 1
+--- !u!114 &2825592720024533941
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7346310242237848648}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 20db4f37cbb7171468c1b56fcaf26b66, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::BuildSystem
+  ShowTopMostFoldoutHeaderGroup: 1
+  catalog: {fileID: 11400000, guid: 3368c94888d61ba4f990622c515dfcf4, type: 2}
+  buildingPrefab: {fileID: 1027458265019364958, guid: 7ea6e2a6b83b1784295e5362d4078832, type: 3}
+  menuKey: 16
+  rotateKey: 32
+  rotateBackKey: 34
+  snapToggleKey: 21
+  rotateStep: 15
+  snappingOnByDefault: 1
+  gridSize: 3
+  snapDistance: 3.5
+  snappedRotateStep: 90
+  maxWallLevels: 3
+  supportTolerance: 0.2
+  groundFlatnessTolerance: 0.15
+  maxPlaceDistance: 7
+  serverDistanceTolerance: 3
+  halfExtent: 48
+  placeCooldown: 0.4
+--- !u!114 &6248137849130596877
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7346310242237848648}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 35c39ccdbb0b0d9449923cf3fdb50919, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::HitFlash
+  ShowTopMostFoldoutHeaderGroup: 1
+  flashSeconds: 0.2
+--- !u!114 &6714416588870424693
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7346310242237848648}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8cbc80d6f3b86734ca61d345dd5c81f1, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::DeathSystem
+  ShowTopMostFoldoutHeaderGroup: 1
+  deathMessage: The wolf ate you!
+  reviveCooldown: 1
+--- !u!114 &5057275734667852653
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7346310242237848648}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 94495ba02cdc6af46915dc15dd8109c6, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::WolfAttackDebug
+  ShowTopMostFoldoutHeaderGroup: 1
+  toggleKey: 96
+  lastAttackShownSeconds: 1.5
+  lineWidth: 0.035

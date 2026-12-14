@@ -37,6 +37,13 @@ public class Health : NetworkBehaviour
 
     private void OnCurrentChanged(int previous, int now) => Changed?.Invoke(previous, now);
 
+    /// <summary>Server only. Brings a dead player back with full health. No invulnerability is granted.</summary>
+    public void ServerRevive()
+    {
+        if (!IsServer || !IsSpawned) return;
+        current.Value = maxHealth;
+    }
+
     /// <summary>Server only. Removes hit points (never below 0). Returns the damage actually applied.</summary>
     public int TakeDamage(int amount)
     {

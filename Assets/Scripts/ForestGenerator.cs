@@ -49,8 +49,10 @@ public class ForestGenerator : MonoBehaviour
     [SerializeField] private float halfExtent = 40f;
     [Tooltip("How far in from the plane edge trees may stand.")]
     [SerializeField] private float edgeInset = 1.5f;
-    [Tooltip("Nothing grows within this distance of the centre: the spawn arena.")]
+    [Tooltip("Nothing grows within about this distance of the centre: the open arena.")]
     [SerializeField] private float clearRadius = 14f;
+    [Tooltip("The edge of the open arena wobbles by up to this much (smooth noise by direction), so it is not a perfect circle.")]
+    [SerializeField] private float clearRadiusJitter = 0f;
     [Tooltip("Distance over which the forest thickens from the arena edge to full density.")]
     [SerializeField] private float fadeWidth = 16f;
 
@@ -166,7 +168,7 @@ public class ForestGenerator : MonoBehaviour
             float z = Mathf.Lerp(lo, hi, (float)rng.NextDouble());
 
             float r = Mathf.Sqrt(x * x + z * z);
-            if (r < clearRadius) continue; // keep the spawn arena open
+            if (r < ClearRadiusAt(x, z)) continue; // keep the open arena clear
 
             float spacing = SpacingAt(x, z, r);
 
@@ -230,13 +232,22 @@ public class ForestGenerator : MonoBehaviour
         return variants.Length - 1;
     }
 
+    /// <summary>Radius of the open arena in the direction of (x, z): clearRadius, wobbled by smooth noise.</summary>
+    private float ClearRadiusAt(float x, float z)
+    {
+        if (clearRadiusJitter <= 0f) return clearRadius;
+        float angle = Mathf.Atan2(z, x);
+        float n = Mathf.PerlinNoise(Mathf.Cos(angle) * 1.6f + 23.4f, Mathf.Sin(angle) * 1.6f + 51.7f); // continuous around the circle
+        return clearRadius + (n - 0.5f) * 2f * clearRadiusJitter;
+    }
+
     /// <summary>Wanted centre-to-centre spacing at a point: tight in the boundary wall, otherwise varies with distance and noise.</summary>
     private float SpacingAt(float x, float z, float r)
     {
         float edgeDistance = halfExtent - Mathf.Max(Mathf.Abs(x), Mathf.Abs(z));
         if (edgeDistance < wallWidth) return wallSpacing;
 
-        float ramp = Mathf.SmoothStep(0f, 1f, (r - clearRadius) / Mathf.Max(0.01f, fadeWidth)); // 0 at the arena, 1 further out
+        float ramp = Mathf.SmoothStep(0f, 1f, (r - ClearRadiusAt(x, z)) / Mathf.Max(0.01f, fadeWidth)); // 0 at the arena, 1 further out
         float noise = Mathf.PerlinNoise(x * noiseScale + 37.1f, z * noiseScale + 91.7f);          // clumps and clearings
         float density = Mathf.Clamp01(ramp * Mathf.Lerp(0.45f, 1.15f, noise));
         return Mathf.Lerp(sparseSpacing, denseSpacing, density);

@@ -1,0 +1,632 @@
+using System.Collections.Generic;
+using Unity.Netcode;
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+public enum PlaceResult { Ok, NoSupport, TooHigh, Obstructed, InvalidGround, NotBuildable }
+
+/// <summary>
+/// Modular building for Pig players: a build menu (B), a green/red ghost preview, rotation, optional snapping, and
+/// server-validated placement paid from the builder's own inventory. The Wolf cannot build.
+///
+/// TWO SEPARATE SYSTEMS:
+///  - Snapping (client convenience): moves the ghost onto grid / connection points. It only chooses WHERE to ask.
+///  - Structural validation (Evaluate): decides whether a piece may stand there. It never looks at snapping, and the
+///    server runs it again on every request, so switching snapping off can never allow a floating or unsupported piece.
+///    The piece's height always comes from what supports it (ground, foundation top, wall top), never from the player.
+///
+/// Rules: Foundation on flat valid ground. Wall on top of a Foundation (level 1) or a Wall (next level), up to
+/// maxWallLevels. Roof on top of Walls. Nothing may overlap trees, rocks, resources, players or other structures.
+/// </summary>
+public class BuildSystem : NetworkBehaviour
+{
+    [Header("Content")]
+    [SerializeField] private BuildCatalog catalog;
+    [Tooltip("Generic networked prefab (NetworkObject + BuildingPiece). Must be in the network prefab list.")]
+    [SerializeField] private GameObject buildingPrefab;
+
+    [Header("Input (configurable)")]
+    [SerializeField] private Key menuKey = Key.B;
+    [SerializeField] private Key rotateKey = Key.R;
+    [SerializeField] private Key rotateBackKey = Key.T;
+    [SerializeField] private Key snapToggleKey = Key.G;
+    [Tooltip("Rotation step with snapping OFF.")]
+    [SerializeField] private float rotateStep = 15f;
+
+    [Header("Snapping")]
+    [SerializeField] private bool snappingOnByDefault = true;
+    [Tooltip("Foundation grid size (a foundation is 3 x 3).")]
+    [SerializeField] private float gridSize = 3f;
+    [Tooltip("How close (metres) a connection point must be to the aim point for the ghost to snap to it.")]
+    [SerializeField] private float snapDistance = 3.5f;
+    [Tooltip("Rotation step with snapping ON.")]
+    [SerializeField] private float snappedRotateStep = 90f;
+
+    [Header("Structure rules")]
+    [Tooltip("Walls may be stacked this many levels high (level 1 stands on a Foundation).")]
+    [SerializeField] private int maxWallLevels = 3;
+    [Tooltip("How far (metres) the base of a wall may sit outside the edge of what supports it.")]
+    [SerializeField] private float supportTolerance = 0.2f;
+    [Tooltip("Ground under a foundation may differ by at most this much between its centre and corners.")]
+    [SerializeField] private float groundFlatnessTolerance = 0.15f;
+
+    [Header("Placement")]
+    [Tooltip("How far in front of the player a structure can be placed.")]
+    [SerializeField] private float maxPlaceDistance = 7f;
+    [Tooltip("Extra distance the SERVER tolerates (latency).")]
+    [SerializeField] private float serverDistanceTolerance = 3f;
+    [Tooltip("Structures must stay inside +/- this distance from the centre (the ground is 100 x 100).")]
+    [SerializeField] private float halfExtent = 48f;
+    [SerializeField] private float placeCooldown = 0.4f;
+
+    private PlayerCharacter character;
+    private WolfController wolf;
+    private Health health;
+    private Inventory inventory;
+    private Camera playerCamera;
+
+    // owner state
+    private bool menuOpen;
+    private int selected = -1;
+    private float ghostYaw;
+    private bool snapping;
+    private GameObject ghost;
+    private Material ghostGreen, ghostRed;
+    private bool ghostValid;
+    private string ghostReason = "";
+    private Vector3 ghostPosition;
+    private float ghostAppliedYaw;
+    private PlaceResult ghostResult;
+    private string message = "";
+    private float messageUntil;
+    private bool wasMenuKey, wasRotate, wasRotateBack, wasSnap, wasLmb, wasRmb;
+
+    // server state
+    private float lastPlaceTime = -999f;
+
+    public bool MenuOpen => menuOpen;
+    public int SelectedItem => selected;
+    public bool GhostValid => ghostValid;
+    public string GhostReason => ghostReason;
+    public GameObject Ghost => ghost;
+    public bool Snapping => snapping;
+    public int MaxWallLevels => maxWallLevels;
+    public Vector3 GhostPosition => ghostPosition;
+    public float GhostYaw => ghostAppliedYaw;
+    public PlaceResult GhostResult => ghostResult;
+
+    /// <summary>Only Pigs build: not the Wolf, not a dead player, not someone still choosing a character.</summary>
+    public bool CanBuild =>
+        character != null && character.HasChosen && (wolf == null || !wolf.enabled) && (health == null || health.IsAlive);
+
+    private void Awake()
+    {
+        character = GetComponent<PlayerCharacter>();
+        wolf = GetComponent<WolfController>();
+        health = GetComponent<Health>();
+        inventory = GetComponent<Inventory>();
+        snapping = snappingOnByDefault;
+    }
+
+    public override void OnNetworkSpawn() => playerCamera = GetComponentInChildren<Camera>(true);
+
+    public override void OnNetworkDespawn()
+    {
+        DestroyGhost();
+        menuOpen = false;
+        selected = -1;
+    }
+
+    public override void OnDestroy()
+    {
+        if (ghostGreen != null) Destroy(ghostGreen);
+        if (ghostRed != null) Destroy(ghostRed);
+        base.OnDestroy(); // NetworkBehaviour's own cleanup must still run
+    }
+
+    // ------------------------------------------------------------------ owner: input, menu, ghost
+
+    private void Update()
+    {
+        if (!IsSpawned || !IsOwner || catalog == null) return;
+
+        if (!CanBuild) { CloseAll(false); return; }
+
+        var kb = Keyboard.current; var mouse = Mouse.current;
+        bool menuKeyHeld = kb != null && kb[menuKey].isPressed;
+        bool rotateHeld = kb != null && kb[rotateKey].isPressed;
+        bool rotateBackHeld = kb != null && kb[rotateBackKey].isPressed;
+        bool snapHeld = kb != null && kb[snapToggleKey].isPressed;
+        bool lmb = mouse != null && mouse.leftButton.isPressed;
+        bool rmb = mouse != null && mouse.rightButton.isPressed;
+        bool menuPressed = menuKeyHeld && !wasMenuKey, rotatePressed = rotateHeld && !wasRotate, rotateBackPressed = rotateBackHeld && !wasRotateBack;
+        bool snapPressed = snapHeld && !wasSnap, lmbPressed = lmb && !wasLmb, rmbPressed = rmb && !wasRmb;
+        wasMenuKey = menuKeyHeld; wasRotate = rotateHeld; wasRotateBack = rotateBackHeld; wasSnap = snapHeld; wasLmb = lmb; wasRmb = rmb;
+
+        if (snapPressed) { snapping = !snapping; Say("SNAPPING: " + (snapping ? "ON" : "OFF")); }
+
+        if (menuPressed)
+        {
+            if (selected >= 0) CancelPlacement();       // B while placing = cancel
+            else SetMenu(!menuOpen);
+        }
+
+        // Esc (handled by the movement controller) hands the mouse back / re-locks it: leave build modes then.
+        if (menuOpen && Cursor.lockState == CursorLockMode.Locked) menuOpen = false;
+        if (selected >= 0 && Cursor.lockState != CursorLockMode.Locked) CancelPlacement();
+
+        if (selected < 0) return;
+
+        float step = snapping ? snappedRotateStep : rotateStep;
+        if (rotatePressed) ghostYaw = Mathf.Repeat(ghostYaw + step, 360f);
+        if (rotateBackPressed) ghostYaw = Mathf.Repeat(ghostYaw - step, 360f);
+        if (rmbPressed) { CancelPlacement(); return; }
+
+        UpdateGhost();
+
+        if (lmbPressed)
+        {
+            if (!ghostValid) { Say(string.IsNullOrEmpty(ghostReason) ? "OBSTRUCTED" : ghostReason); return; }
+            PlaceRpc(selected, ghostPosition, ghostAppliedYaw);
+        }
+    }
+
+    private void SetMenu(bool open)
+    {
+        menuOpen = open;
+        Cursor.lockState = open ? CursorLockMode.None : CursorLockMode.Locked;
+        Cursor.visible = open;
+    }
+
+    private void CloseAll(bool relock)
+    {
+        if (selected >= 0) CancelPlacement();
+        if (menuOpen) { menuOpen = false; if (relock) SetMenu(false); }
+    }
+
+    public void SelectItem(int index)
+    {
+        if (catalog == null || index < 0 || index >= catalog.items.Length || !catalog.items[index].buildable) return;
+        selected = index;
+        ghostYaw = 0f;
+        menuOpen = false;
+        Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false;
+        DestroyGhost();
+        CreateGhost(index);
+    }
+
+    public void CancelPlacement()
+    {
+        selected = -1;
+        DestroyGhost();   // nothing was spent: payment only ever happens on the server after a successful placement
+    }
+
+    private void CreateGhost(int index)
+    {
+        if (ghostGreen == null) ghostGreen = MakeGhostMaterial(new Color(0.2f, 1f, 0.3f, 0.45f));
+        if (ghostRed == null) ghostRed = MakeGhostMaterial(new Color(1f, 0.2f, 0.2f, 0.45f));
+        ghost = new GameObject("BuildGhost") { hideFlags = HideFlags.DontSave };
+        catalog.Build(catalog.items[index], ghost.transform, false, ghostGreen);
+    }
+
+    private void DestroyGhost()
+    {
+        if (ghost != null) Destroy(ghost);
+        ghost = null;
+    }
+
+    private static Material MakeGhostMaterial(Color color)
+    {
+        var shader = Shader.Find("Universal Render Pipeline/Unlit");
+        var m = new Material(shader) { hideFlags = HideFlags.DontSave };
+        m.SetFloat("_Surface", 1f);   // transparent
+        m.SetFloat("_Blend", 0f);
+        m.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+        m.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+        m.SetFloat("_ZWrite", 0f);
+        m.SetOverrideTag("RenderType", "Transparent");
+        m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+        m.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+        m.SetColor("_BaseColor", color);
+        return m;
+    }
+
+    private void UpdateGhost()
+    {
+        if (ghost == null || playerCamera == null) return;
+
+        var ray = playerCamera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
+        Vector3 aim = Physics.Raycast(ray, out var hit, maxPlaceDistance, ~0, QueryTriggerInteraction.Ignore)
+            ? hit.point : ray.GetPoint(maxPlaceDistance);
+
+        // Keep the preview within reach of the player, measured on the ground plane.
+        var flat = aim - transform.position; flat.y = 0f;
+        if (flat.magnitude > maxPlaceDistance) aim = transform.position + flat.normalized * maxPlaceDistance;
+
+        // 1) snapping (only chooses where to ask) ...
+        Vector3 target = aim; float yaw = ghostYaw;
+        if (snapping) SnapTarget(catalog.items[selected].kind, aim, ref target, ref yaw);
+
+        // 2) ... structural validation (decides whether it is allowed): the same function the server runs.
+        ghostResult = Evaluate(selected, target, yaw, out ghostPosition, out _);
+        ghostAppliedYaw = yaw;
+
+        var item = catalog.items[selected];
+        bool affordable = inventory == null || inventory.CanAfford(item.wood, item.stone, item.hay);
+        ghostValid = ghostResult == PlaceResult.Ok && affordable;
+        ghostReason = ghostResult != PlaceResult.Ok ? ReasonText(ghostResult) : (!affordable ? "NOT ENOUGH RESOURCES" : "");
+
+        ghost.transform.SetPositionAndRotation(ghostPosition, Quaternion.Euler(0f, yaw, 0f));
+        var mat = ghostValid ? ghostGreen : ghostRed;
+        foreach (var r in ghost.GetComponentsInChildren<MeshRenderer>()) if (r.sharedMaterial != mat) r.sharedMaterial = mat;
+    }
+
+    public static string ReasonText(PlaceResult r)
+    {
+        switch (r)
+        {
+            case PlaceResult.NoSupport: return "NO SUPPORT";
+            case PlaceResult.TooHigh: return "TOO HIGH";
+            case PlaceResult.Obstructed: return "OBSTRUCTED";
+            case PlaceResult.InvalidGround: return "INVALID GROUND";
+            case PlaceResult.NotBuildable: return "NOT AVAILABLE";
+            default: return "";
+        }
+    }
+
+    private void Say(string text) { message = text; messageUntil = Time.time + 2.5f; }
+
+    // ------------------------------------------------------------------ snapping (client convenience only)
+
+    private float YawOf(BuildingPiece p) => p.transform.eulerAngles.y;
+
+    private void SnapTarget(BuildCatalog.PieceKind kind, Vector3 aim, ref Vector3 target, ref float yaw)
+    {
+        var pieces = FindObjectsByType<BuildingPiece>();
+        float best = snapDistance; bool found = false; Vector3 bestPos = aim; float bestYaw = yaw;
+
+        void Consider(Vector3 candidate, float candidateYaw)
+        {
+            float d = new Vector2(candidate.x - aim.x, candidate.z - aim.z).magnitude;
+            if (d < best) { best = d; bestPos = candidate; bestYaw = candidateYaw; found = true; }
+        }
+
+        foreach (var p in pieces)
+        {
+            if (p.ItemIndex < 0 || p.ItemIndex >= catalog.items.Length) continue;
+            var pk = catalog.items[p.ItemIndex].kind;
+            var rot = Quaternion.Euler(0f, YawOf(p), 0f);
+            var pos = p.transform.position;
+
+            if (kind == BuildCatalog.PieceKind.Foundation && pk == BuildCatalog.PieceKind.Foundation)
+            {
+                // the four neighbouring grid cells of an existing foundation
+                Consider(pos + rot * new Vector3(gridSize, 0f, 0f), YawOf(p));
+                Consider(pos + rot * new Vector3(-gridSize, 0f, 0f), YawOf(p));
+                Consider(pos + rot * new Vector3(0f, 0f, gridSize), YawOf(p));
+                Consider(pos + rot * new Vector3(0f, 0f, -gridSize), YawOf(p));
+            }
+            else if (kind == BuildCatalog.PieceKind.Wall)
+            {
+                if (pk == BuildCatalog.PieceKind.Foundation)
+                {
+                    float h = gridSize * 0.5f;   // the four edges of a foundation
+                    Consider(pos + rot * new Vector3(h, 0f, 0f), YawOf(p) + 90f);
+                    Consider(pos + rot * new Vector3(-h, 0f, 0f), YawOf(p) + 90f);
+                    Consider(pos + rot * new Vector3(0f, 0f, h), YawOf(p));
+                    Consider(pos + rot * new Vector3(0f, 0f, -h), YawOf(p));
+                }
+                else if (pk == BuildCatalog.PieceKind.Wall)
+                {
+                    Consider(pos, YawOf(p));   // directly on top of that wall (the next level)
+                }
+            }
+            else if (kind == BuildCatalog.PieceKind.Roof && pk == BuildCatalog.PieceKind.Wall)
+            {
+                // the roof's centre sits one half-cell to either side of a wall, so that wall is on its edge
+                float h = gridSize * 0.5f;
+                Consider(pos + rot * new Vector3(0f, 0f, h), YawOf(p));
+                Consider(pos + rot * new Vector3(0f, 0f, -h), YawOf(p));
+            }
+        }
+
+        if (found) { target = bestPos; yaw = Mathf.Repeat(bestYaw, 360f); return; }
+
+        if (kind == BuildCatalog.PieceKind.Foundation)
+        {
+            // no neighbour: the world grid, in whole snapped rotations
+            target = new Vector3(Mathf.Round(aim.x / gridSize) * gridSize, aim.y, Mathf.Round(aim.z / gridSize) * gridSize);
+            yaw = Mathf.Repeat(Mathf.Round(yaw / snappedRotateStep) * snappedRotateStep, 360f);
+        }
+        // walls and roofs with nothing to connect to stay where the player aims: they will correctly read NO SUPPORT
+    }
+
+    // ------------------------------------------------------------------ structural validation (shared by preview and server)
+
+    private static bool InsideFootprint(Vector3 point, Vector3 center, float yaw, Vector2 half, float tolerance)
+    {
+        var local = Quaternion.Inverse(Quaternion.Euler(0f, yaw, 0f)) * (point - center);
+        return Mathf.Abs(local.x) <= half.x + tolerance && Mathf.Abs(local.z) <= half.y + tolerance;
+    }
+
+    private void Info(int itemIndex, out Vector2 halfFootprint, out float height)
+    {
+        BuildCatalog.LocalBounds(catalog.items[itemIndex], out _, out Vector3 size);
+        halfFootprint = new Vector2(size.x * 0.5f, size.z * 0.5f);
+        height = size.y;
+    }
+
+    private BuildCatalog.PieceKind KindOf(BuildingPiece p) =>
+        p.ItemIndex >= 0 && p.ItemIndex < catalog.items.Length ? catalog.items[p.ItemIndex].kind : BuildCatalog.PieceKind.Other;
+
+    /// <summary>
+    /// Can this item stand at (x, z) with this yaw? Works out the correct height from the support (ground, foundation
+    /// top, wall top) and the wall level. Does not know about snapping. Used for the preview and, again, by the server.
+    /// </summary>
+    public PlaceResult Evaluate(int index, Vector3 desired, float yaw, out Vector3 position, out int level)
+    {
+        position = desired; level = 0;
+        if (catalog == null || index < 0 || index >= catalog.items.Length) return PlaceResult.NotBuildable;
+        var item = catalog.items[index];
+        if (!item.buildable || item.kind == BuildCatalog.PieceKind.Other) return PlaceResult.NotBuildable;
+
+        BuildCatalog.LocalBounds(item, out Vector3 localCenter, out Vector3 localSize);
+        var rotation = Quaternion.Euler(0f, yaw, 0f);
+        float reach = 0.5f * Mathf.Sqrt(localSize.x * localSize.x + localSize.z * localSize.z);
+        if (Mathf.Abs(desired.x) + reach > halfExtent || Mathf.Abs(desired.z) + reach > halfExtent) { return PlaceResult.InvalidGround; }
+
+        var pieces = FindObjectsByType<BuildingPiece>();
+        var half2 = new Vector2(localSize.x * 0.5f, localSize.z * 0.5f);
+
+        switch (item.kind)
+        {
+            case BuildCatalog.PieceKind.Foundation:
+            {
+                // flat, valid terrain: ground under the centre and all four corners, at (nearly) the same height
+                float gMin = float.MaxValue, gMax = float.MinValue, centreY = 0f;
+                for (int i = 0; i < 5; i++)
+                {
+                    var offset = i == 0 ? Vector3.zero : rotation * new Vector3((i & 1) == 0 ? -half2.x : half2.x, 0f, (i & 2) == 0 ? -half2.y : half2.y);
+                    if (!TryGroundY(desired.x + offset.x, desired.z + offset.z, out float gy)) return PlaceResult.InvalidGround;
+                    if (i == 0) centreY = gy;
+                    gMin = Mathf.Min(gMin, gy); gMax = Mathf.Max(gMax, gy);
+                }
+                if (gMax - gMin > groundFlatnessTolerance) return PlaceResult.InvalidGround;
+                position = new Vector3(desired.x, centreY, desired.z);
+                level = 0;
+                break;
+            }
+
+            case BuildCatalog.PieceKind.Wall:
+            {
+                // supports: a Foundation (this wall becomes level 1) or a Wall (one level above it)
+                var supports = new List<(float top, int lvl)>();
+                foreach (var p in pieces)
+                {
+                    var pk = KindOf(p);
+                    if (pk != BuildCatalog.PieceKind.Foundation && pk != BuildCatalog.PieceKind.Wall) continue;
+                    Info(p.ItemIndex, out Vector2 pHalf, out float pHeight);
+                    if (!InsideFootprint(desired, p.transform.position, YawOf(p), pHalf, supportTolerance)) continue;
+                    supports.Add((p.transform.position.y + pHeight, pk == BuildCatalog.PieceKind.Foundation ? 1 : p.Level + 1));
+                }
+                if (supports.Count == 0) return PlaceResult.NoSupport;
+                supports.Sort((a, b) => a.top.CompareTo(b.top));
+
+                // the lowest free spot: if a wall already stands there, this one goes on top of it
+                bool chosen = false; float chosenTop = 0f; int chosenLevel = 0;
+                foreach (var s in supports)
+                {
+                    if (IsDuplicateWall(new Vector3(desired.x, s.top, desired.z), yaw, pieces)) continue;
+                    chosen = true; chosenTop = s.top; chosenLevel = s.lvl; break;
+                }
+                if (!chosen) return PlaceResult.Obstructed;
+                if (chosenLevel > maxWallLevels) return PlaceResult.TooHigh;
+                position = new Vector3(desired.x, chosenTop, desired.z);
+                level = chosenLevel;
+                break;
+            }
+
+            case BuildCatalog.PieceKind.Roof:
+            {
+                // supported by walls whose top lies under the roof; it rests on the HIGHEST such walls
+                float topY = float.MinValue; int topLevel = 0; bool any = false;
+                foreach (var p in pieces)
+                {
+                    if (KindOf(p) != BuildCatalog.PieceKind.Wall) continue;
+                    Info(p.ItemIndex, out _, out float pHeight);
+                    if (!InsideFootprint(p.transform.position, desired, yaw, half2, supportTolerance)) continue;
+                    float top = p.transform.position.y + pHeight;
+                    if (top > topY) { topY = top; topLevel = p.Level; }
+                    any = true;
+                }
+                if (!any) return PlaceResult.NoSupport;
+                if (topLevel > maxWallLevels) return PlaceResult.TooHigh;
+                foreach (var p in pieces)     // no second roof in the same place
+                {
+                    if (KindOf(p) != BuildCatalog.PieceKind.Roof) continue;
+                    var d = p.transform.position - new Vector3(desired.x, topY, desired.z);
+                    if (Mathf.Abs(d.y) < 0.15f && new Vector2(d.x, d.z).magnitude < 1.2f) return PlaceResult.Obstructed;
+                }
+                position = new Vector3(desired.x, topY, desired.z);
+                level = topLevel;
+                break;
+            }
+        }
+
+        // Nothing solid may be in the way. Which structure pieces may touch depends on the kind: a wall may overlap
+        // the foundation or walls it stands on / meets, a roof may overlap walls; a foundation overlaps nothing.
+        var center = position + rotation * localCenter;
+        var half = Vector3.Max(localSize * 0.5f - Vector3.one * 0.02f, Vector3.one * 0.01f);
+        foreach (var col in Physics.OverlapBox(center, half, rotation, ~0, QueryTriggerInteraction.Collide))
+        {
+            if (col.gameObject.name == "Ground") continue;                         // the terrain itself
+            var piece = col.GetComponentInParent<BuildingPiece>();
+            if (piece != null)
+            {
+                var pk = KindOf(piece);
+                if (item.kind == BuildCatalog.PieceKind.Wall && (pk == BuildCatalog.PieceKind.Foundation || pk == BuildCatalog.PieceKind.Wall)) continue;
+                if (item.kind == BuildCatalog.PieceKind.Roof && (pk == BuildCatalog.PieceKind.Wall || pk == BuildCatalog.PieceKind.Foundation)) continue;
+            }
+            return PlaceResult.Obstructed;                                         // tree, rock, log, resource, player, other structure
+        }
+
+        // A low slab can slip under a player's rounded capsule, so players get their own full-height check.
+        float lowest = center.y - localSize.y * 0.5f - 0.2f, highest = center.y + localSize.y * 0.5f + 0.2f;
+        var tallCenter = new Vector3(center.x, position.y + 2.25f, center.z);
+        foreach (var col in Physics.OverlapBox(tallCenter, new Vector3(half.x, 2.25f, half.z), rotation, ~0, QueryTriggerInteraction.Ignore))
+        {
+            if (col is CharacterController && col.bounds.max.y >= lowest && col.bounds.min.y <= highest) return PlaceResult.Obstructed;
+        }
+        return PlaceResult.Ok;
+    }
+
+    /// <summary>True if a wall already stands at this height, in this place, running the same way.</summary>
+    private bool IsDuplicateWall(Vector3 basePosition, float yaw, BuildingPiece[] pieces)
+    {
+        foreach (var p in pieces)
+        {
+            if (KindOf(p) != BuildCatalog.PieceKind.Wall) continue;
+            var d = p.transform.position - basePosition;
+            if (Mathf.Abs(d.y) > 0.3f || new Vector2(d.x, d.z).magnitude > 1.0f) continue;
+            float diff = Mathf.Abs(Mathf.DeltaAngle(YawOf(p), yaw)) % 180f; if (diff > 90f) diff = 180f - diff;
+            if (diff < 12f) return true;
+        }
+        return false;
+    }
+
+    private static bool TryGroundY(float x, float z, out float y)
+    {
+        y = 0f;
+        foreach (var hit in Physics.RaycastAll(new Vector3(x, 60f, z), Vector3.down, 120f, ~0, QueryTriggerInteraction.Ignore))
+        {
+            if (hit.collider.gameObject.name != "Ground") continue;
+            y = hit.point.y;
+            return true;
+        }
+        return false;
+    }
+
+    // ------------------------------------------------------------------ server
+
+    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+    private void PlaceRpc(int index, Vector3 desired, float yaw)
+    {
+        if (!CanBuild) { PlaceResultRpc(3); return; }
+        if (catalog == null || buildingPrefab == null || index < 0 || index >= catalog.items.Length) return;
+        if (float.IsNaN(yaw) || float.IsInfinity(yaw) || float.IsNaN(desired.x) || float.IsNaN(desired.z)) return;
+        if (Time.time - lastPlaceTime < placeCooldown) return;     // ignore spammed duplicates
+        lastPlaceTime = Time.time;
+
+        var flat = desired - transform.position; flat.y = 0f;
+        if (flat.magnitude > maxPlaceDistance + serverDistanceTolerance) { PlaceResultRpc(4); return; }
+
+        var item = catalog.items[index];
+        if (!item.buildable) { PlaceResultRpc(8); return; }
+        if (inventory == null || !inventory.CanAfford(item.wood, item.stone, item.hay)) { PlaceResultRpc(1); return; }
+
+        Physics.SyncTransforms();   // make sure every collider (players, earlier structures) is where it really is
+        yaw = Mathf.Repeat(yaw, 360f);
+
+        // The server decides everything from x, z and yaw alone: support, height, level and overlaps. The client's
+        // own idea of the height (or of snapping) is never used.
+        var result = Evaluate(index, desired, yaw, out Vector3 position, out int level);
+        if (result != PlaceResult.Ok)
+        {
+            PlaceResultRpc(result == PlaceResult.NoSupport ? 5 : result == PlaceResult.TooHigh ? 6 : result == PlaceResult.InvalidGround ? 7 : result == PlaceResult.NotBuildable ? 8 : 2);
+            return;
+        }
+
+        // Pay first (atomically), then spawn; if spawning fails the payment is returned.
+        if (!inventory.ServerTrySpend(item.wood, item.stone, item.hay)) { PlaceResultRpc(1); return; }
+        try
+        {
+            var instance = Instantiate(buildingPrefab, position, Quaternion.Euler(0f, yaw, 0f));
+            instance.GetComponent<BuildingPiece>().ServerSetup(index, level);
+            instance.GetComponent<NetworkObject>().Spawn();
+        }
+        catch (System.Exception e)
+        {
+            inventory.ServerRefund(item.wood, item.stone, item.hay);
+            Debug.LogError("BuildSystem: spawning failed, cost refunded: " + e.Message);
+            PlaceResultRpc(2);
+            return;
+        }
+        PlaceResultRpc(0);
+    }
+
+    [Rpc(SendTo.Owner)]
+    private void PlaceResultRpc(int code)
+    {
+        switch (code)
+        {
+            case 0: Say("Built!"); break;
+            case 1: Say("NOT ENOUGH RESOURCES"); break;
+            case 2: Say("OBSTRUCTED"); break;
+            case 3: Say("Only Pigs can build"); break;
+            case 4: Say("Too far away"); break;
+            case 5: Say("NO SUPPORT"); break;
+            case 6: Say("TOO HIGH"); break;
+            case 7: Say("INVALID GROUND"); break;
+            default: Say("NOT AVAILABLE"); break;
+        }
+    }
+
+    // ------------------------------------------------------------------ UI
+
+    private void OnGUI()
+    {
+        if (!IsSpawned || !IsOwner || catalog == null || !CanBuild) return;
+
+        float scale = Mathf.Clamp(Screen.height / 1080f, 1f, 2f);   // never below 1: IMGUI text does not shrink
+        GUI.depth = -20;
+
+        if (menuOpen)
+        {
+            var listed = new List<int>();
+            for (int i = 0; i < catalog.items.Length; i++) if (catalog.items[i].buildable) listed.Add(i);
+
+            float w = 400f * scale, rowH = 62f * scale, pad = 12f * scale;
+            float h = pad * 3f + 56f * scale + rowH * listed.Count + 26f * scale;
+            var box = new Rect(24f * scale, (Screen.height - h) * 0.5f, w, h);
+            GUI.Box(box, "BUILD   (B to close)");
+            string have = inventory == null ? "" : inventory.Creative
+                ? "You have:  Wood ∞   Stone ∞   Hay ∞   (Creative Mode)"
+                : "You have:  Wood " + inventory.Wood + "   Stone " + inventory.Stone + "   Hay " + inventory.Hay;
+            GUI.Label(new Rect(box.x + pad, box.y + 24f * scale, w - pad * 2f, 22f * scale), have);
+            GUI.Label(new Rect(box.x + pad, box.y + 44f * scale, w - pad * 2f, 22f * scale), "SNAPPING: " + (snapping ? "ON" : "OFF") + "   (" + snapToggleKey + " to toggle)");
+            for (int r = 0; r < listed.Count; r++)
+            {
+                var item = catalog.items[listed[r]];
+                bool ok = inventory != null && inventory.CanAfford(item.wood, item.stone, item.hay);
+                var rect = new Rect(box.x + pad, box.y + 72f * scale + r * (rowH + 4f * scale), w - pad * 2f, rowH);
+                var prev = GUI.color; GUI.color = ok ? Color.white : new Color(1f, 0.6f, 0.6f);
+                if (GUI.Button(rect, item.displayName + "\nCost: " + catalog.CostText(item) + (ok ? "" : "   (NOT ENOUGH RESOURCES)")) && ok) SelectItem(listed[r]);
+                GUI.color = prev;
+            }
+        }
+
+        if (selected >= 0)
+        {
+            var item = catalog.items[selected];
+            var style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(18f * scale) };
+            style.normal.textColor = Color.white;
+            string line1 = item.displayName + "   |   Cost: " + catalog.CostText(item) + "   |   SNAPPING: " + (snapping ? "ON" : "OFF") + " [" + snapToggleKey + "]";
+            GUI.Label(new Rect(0, Screen.height - 118f * scale, Screen.width, 28f * scale), line1, style);
+            string line2 = "[LMB] Place    [" + rotateKey + "/" + rotateBackKey + "] Rotate    [RMB / " + menuKey + " / Esc] Cancel";
+            GUI.Label(new Rect(0, Screen.height - 92f * scale, Screen.width, 28f * scale), line2, style);
+            if (!string.IsNullOrEmpty(ghostReason))
+            {
+                style.fontSize = Mathf.RoundToInt(24f * scale);
+                style.normal.textColor = new Color(1f, 0.4f, 0.4f);
+                GUI.Label(new Rect(0, Screen.height - 62f * scale, Screen.width, 32f * scale), ghostReason, style);
+            }
+        }
+
+        if (Time.time < messageUntil)
+        {
+            var style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(22f * scale) };
+            style.normal.textColor = Color.yellow;
+            GUI.Label(new Rect(0, Screen.height * 0.3f, Screen.width, 34f * scale), message, style);
+        }
+    }
+}

@@ -163,7 +163,7 @@ MeshRenderer:
   m_RenderingLayerMask: 1
   m_RendererPriority: 0
   m_Materials:
-  - {fileID: 2100000, guid: f5ee79a3d57f8e14b905f9ff5c4a05f9, type: 2}
+  - {fileID: 2100000, guid: 315885d957b75c348a4fe4959dd3bec6, type: 2}
   m_StaticBatchInfo:
     firstSubMesh: 0
     subMeshCount: 0
@@ -227,7 +227,7 @@ Transform:
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 8, y: 1, z: 8}
+  m_LocalScale: {x: 10, y: 1, z: 10}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 0}
@@ -289,7 +289,7 @@ Light:
   m_Enabled: 1
   serializedVersion: 13
   m_Type: 1
-  m_Color: {r: 1, g: 0.95686275, b: 0.8392157, a: 1}
+  m_Color: {r: 0.5943396, g: 0.5943396, b: 0.5943396, a: 1}
   m_Intensity: 1
   m_Range: 10
   m_SpotAngle: 30
@@ -436,14 +436,14 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::GrassField
   forest: {fileID: 1967714766}
   sourceMaterial: {fileID: 2100000, guid: f5ee79a3d57f8e14b905f9ff5c4a05f9, type: 2}
-  halfExtent: 40
+  halfExtent: 50
   edgeInset: 0.4
   seed: 777
   cellSize: 0.38
   maxCoverage: 0.95
   minCoverage: 0.12
   patchNoiseScale: 0.11
-  arenaCoverage: 0.5
+  arenaCoverage: 0.75
   spawnPadRadius: 1.8
   spawnCircleRadius: 3
   trunkClearance: 0.5
@@ -659,17 +659,17 @@ MonoBehaviour:
   woodMaterial: {fileID: 2100000, guid: 9d66fa0d3ce3c77449076a4eabac77be, type: 2}
   stoneMaterial: {fileID: 2100000, guid: aee5cc84443524347bd6b9842f528b06, type: 2}
   hayMaterial: {fileID: 2100000, guid: 2523269bd5876974a92b6dda455514d3, type: 2}
-  twigCount: {x: 90, y: 130}
-  pebbleCount: {x: 70, y: 110}
-  logCount: {x: 12, y: 20}
-  rockCount: {x: 10, y: 18}
-  hayBundleCount: {x: 20, y: 40}
-  hayPileCount: {x: 8, y: 14}
-  halfExtent: 37
+  twigCount: {x: 162, y: 234}
+  pebbleCount: {x: 126, y: 198}
+  logCount: {x: 14, y: 24}
+  rockCount: {x: 12, y: 22}
+  hayBundleCount: {x: 36, y: 72}
+  hayPileCount: {x: 10, y: 17}
+  halfExtent: 47
   spawnCircleRadius: 3
   spawnClearRadius: 2.5
   interactDistance: 3
-  smallGatherSeconds: 4
+  smallGatherSeconds: 2
   largeGatherSeconds: 8
   serverDistanceTolerance: 1.8
   twigWood: {x: 1, y: 2}
@@ -679,9 +679,13 @@ MonoBehaviour:
   hayBundleHay: {x: 1, y: 2}
   hayPileHay: 5
   largeCharges: 3
-  smallRespawnSeconds: 60
   largeRespawnSeconds: 60
   respawnPlayerClearance: 1.2
+  replenishIntervalSeconds: 60
+  twigMax: 0
+  pebbleMax: 0
+  hayBundleMax: 0
+  evenSpreadSamples: 8
 --- !u!1 &1421986908
 GameObject:
   m_ObjectHideFlags: 0
@@ -875,17 +879,18 @@ MonoBehaviour:
     maxHeightScale: 3.6
     trunkRadius: 0.95
     trunkHeight: 2
-  halfExtent: 40
+  halfExtent: 50
   edgeInset: 1.5
-  clearRadius: 16
-  fadeWidth: 18
+  clearRadius: 28
+  clearRadiusJitter: 6
+  fadeWidth: 14
   seed: 20260
   denseSpacing: 3.4
   sparseSpacing: 7
-  wallWidth: 4.5
+  wallWidth: 5
   wallSpacing: 2.7
   noiseScale: 0.07
-  maxTrees: 900
+  maxTrees: 1500
   maxAttempts: 120000
   stretchVariation: 0.12
   maxLeanDegrees: 3

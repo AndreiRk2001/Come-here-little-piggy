@@ -74,12 +74,14 @@ public class WolfController : NetworkBehaviour
     // The Wolf's standing body.
     private float standHeight, standCenterY, standEyeY;
 
-    private bool CanControl => character == null || character.HasChosen;
+    private bool CanControl => (character == null || character.HasChosen) && (health == null || health.IsAlive);
+    private Health health;
 
     private void Awake()
     {
         controller = GetComponent<CharacterController>();
         character = GetComponent<PlayerCharacter>();
+        health = GetComponent<Health>();
 
         baseHeight = controller.height;
         baseCenterY = controller.center.y;

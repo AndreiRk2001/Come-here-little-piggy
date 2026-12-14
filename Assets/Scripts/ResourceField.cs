@@ -29,12 +29,12 @@ public class ResourceField : NetworkBehaviour
 
     [Header("Placement (chosen once by the server when the match starts)")]
     [Tooltip("How many of each type spawn: a random number between min and max (inclusive).")]
-    [SerializeField] private Vector2Int twigCount = new Vector2Int(90, 130);
-    [SerializeField] private Vector2Int pebbleCount = new Vector2Int(70, 110);
-    [SerializeField] private Vector2Int logCount = new Vector2Int(12, 20);
-    [SerializeField] private Vector2Int rockCount = new Vector2Int(10, 18);
-    [SerializeField] private Vector2Int hayBundleCount = new Vector2Int(20, 40);
-    [SerializeField] private Vector2Int hayPileCount = new Vector2Int(8, 14);
+    [SerializeField] private Vector2Int twigCount = new Vector2Int(162, 234);
+    [SerializeField] private Vector2Int pebbleCount = new Vector2Int(126, 198);
+    [SerializeField] private Vector2Int logCount = new Vector2Int(14, 24);
+    [SerializeField] private Vector2Int rockCount = new Vector2Int(12, 22);
+    [SerializeField] private Vector2Int hayBundleCount = new Vector2Int(36, 72);
+    [SerializeField] private Vector2Int hayPileCount = new Vector2Int(10, 17);
     [SerializeField] private float halfExtent = 37f;
     [Tooltip("Spawn points are on a circle of this radius; nothing is placed within spawnClearRadius of them.")]
     [SerializeField] private float spawnCircleRadius = 3f;
@@ -42,7 +42,7 @@ public class ResourceField : NetworkBehaviour
 
     [Header("Gathering")]
     [SerializeField] private float interactDistance = 3f;
-    [SerializeField] private float smallGatherSeconds = 4f;
+    [SerializeField] private float smallGatherSeconds = 2f;
     [SerializeField] private float largeGatherSeconds = 8f;
     [Tooltip("Extra distance the SERVER allows on top of interactDistance (network latency, object size).")]
     [SerializeField] private float serverDistanceTolerance = 1.8f;
@@ -60,11 +60,20 @@ public class ResourceField : NetworkBehaviour
     [Tooltip("Shared charges per Fallen Log / Large Rock / Large Hay Pile (shared by ALL players).")]
     [SerializeField] private int largeCharges = 3;
 
-    [Header("Respawn (server controlled)")]
-    [SerializeField] private float smallRespawnSeconds = 60f;
+    [Header("Large resources: respawn in place after depletion (server controlled)")]
     [SerializeField] private float largeRespawnSeconds = 60f;
-    [Tooltip("A respawn waits while a player stands this close (plus the object's size).")]
+    [Tooltip("A respawn waits while a player stands this close (plus the object's size), or a building is in the way.")]
     [SerializeField] private float respawnPlayerClearance = 1.2f;
+
+    [Header("Small resources: replenishment at new random positions (server controlled)")]
+    [Tooltip("Every this many seconds the server counts the small resources and refills any type that is below its maximum.")]
+    [SerializeField] private float replenishIntervalSeconds = 60f;
+    [Tooltip("Maximum number of each small type that can exist at once. 0 = the number placed at the start of the match.")]
+    [SerializeField] private int twigMax = 0;
+    [SerializeField] private int pebbleMax = 0;
+    [SerializeField] private int hayBundleMax = 0;
+    [Tooltip("Placement picks the most isolated of this many valid random spots, which spreads resources evenly instead of clumping.")]
+    [SerializeField] private int evenSpreadSamples = 8;
 
     private struct Node
     {
@@ -79,13 +88,26 @@ public class ResourceField : NetworkBehaviour
     }
 
     private readonly NetworkList<byte> charges = new NetworkList<byte>();
+    // Where each slot currently is. Filled by the server at the start of the match; changes when the server moves a
+    // depleted small resource to a new random spot during replenishment. Replicated to everyone.
+    private readonly NetworkList<Vector3> slotPositions = new NetworkList<Vector3>();
     // The server picks this once when the match starts; every peer derives the same counts and positions from it.
     private readonly NetworkVariable<int> layoutSeed = new NetworkVariable<int>(0);
     private readonly List<Node> nodes = new List<Node>();
     private readonly Dictionary<Collider, int> byCollider = new Dictionary<Collider, int>();
+    private readonly List<Vector2> trunkPositions = new List<Vector2>();
+    private readonly List<float> trunkRadii = new List<float>();
+    private readonly int[] initialCount = new int[6];
     private float[] respawnAt = new float[0];
-    private float respawnTimer;
+    private float respawnTimer, replenishTimer;
     private Mesh cylinder, sphere;
+
+    /// <summary>How many slots of this type exist, and how many are currently in the world (server or client).</summary>
+    public int SlotCount(ResourceType t) { int c = 0; for (int i = 0; i < nodes.Count; i++) if (nodes[i].type == t) c++; return c; }
+    public int ActiveCount(ResourceType t) { int c = 0; for (int i = 0; i < nodes.Count; i++) if (nodes[i].type == t && Charges(i) > 0) c++; return c; }
+    public int MaxCount(ResourceType t) => t == ResourceType.Twig ? (twigMax > 0 ? twigMax : initialCount[(int)t])
+        : t == ResourceType.Pebble ? (pebbleMax > 0 ? pebbleMax : initialCount[(int)t])
+        : (hayBundleMax > 0 ? hayBundleMax : initialCount[(int)t]);
 
     public bool Ready { get; private set; }
     public int NodeCount => nodes.Count;
@@ -110,10 +132,13 @@ public class ResourceField : NetworkBehaviour
         if (IsServer)
         {
             charges.Clear();
+            slotPositions.Clear();
             respawnAt = new float[nodes.Count];
-            for (int i = 0; i < nodes.Count; i++) charges.Add((byte)MaxCharges(nodes[i].type));
+            replenishTimer = 0f;
+            for (int i = 0; i < nodes.Count; i++) { charges.Add((byte)MaxCharges(nodes[i].type)); slotPositions.Add(nodes[i].position); }
         }
         charges.OnListChanged += OnChargesChanged;
+        slotPositions.OnListChanged += OnPositionsChanged;
         ApplyAll();
         Ready = true;
     }
@@ -122,6 +147,7 @@ public class ResourceField : NetworkBehaviour
     {
         Ready = false;
         charges.OnListChanged -= OnChargesChanged;
+        slotPositions.OnListChanged -= OnPositionsChanged;
         DestroyNodes();
     }
 
@@ -142,12 +168,13 @@ public class ResourceField : NetworkBehaviour
         if (cylinder == null) cylinder = Resources.GetBuiltinResource<Mesh>("Cylinder.fbx");
         if (sphere == null) sphere = Resources.GetBuiltinResource<Mesh>("Sphere.fbx");
 
-        var trunkPos = new List<Vector2>(); var trunkRad = new List<float>();
+        trunkPositions.Clear(); trunkRadii.Clear();
         if (forest != null)
         {
             var tp = forest.TrunkPositions; var tr = forest.TrunkRadii;
-            for (int i = 0; i < tp.Count; i++) { trunkPos.Add(tp[i]); trunkRad.Add(tr[i]); }
+            for (int i = 0; i < tp.Count; i++) { trunkPositions.Add(tp[i]); trunkRadii.Add(tr[i]); }
         }
+        var trunkPos = trunkPositions; var trunkRad = trunkRadii;
 
         var rng = new System.Random(seed);
         // Large objects first, so they find room; small ones fill in around them.
@@ -157,6 +184,9 @@ public class ResourceField : NetworkBehaviour
         Place(ResourceType.Twig, RollCount(twigCount, rng), rng, trunkPos, trunkRad);
         Place(ResourceType.Pebble, RollCount(pebbleCount, rng), rng, trunkPos, trunkRad);
         Place(ResourceType.HayBundle, RollCount(hayBundleCount, rng), rng, trunkPos, trunkRad);
+
+        System.Array.Clear(initialCount, 0, initialCount.Length);
+        foreach (var n in nodes) initialCount[(int)n.type]++;
     }
 
     /// <summary>Random count between the configured min and max (inclusive).</summary>
@@ -182,9 +212,15 @@ public class ResourceField : NetworkBehaviour
     private void Place(ResourceType type, int count, System.Random rng, List<Vector2> trunkPos, List<float> trunkRad)
     {
         float radius = RadiusOf(type);
+        int samples = Mathf.Max(1, evenSpreadSamples);
         for (int n = 0; n < count; n++)
         {
-            for (int attempt = 0; attempt < 200; attempt++)
+            // "Best candidate" placement: gather a few valid random spots and keep the one furthest from everything
+            // already placed. Pure random placement clumps; this fills the gaps and spreads resources evenly, while
+            // staying random. Every peer makes exactly the same random draws, so all peers get the same layout.
+            bool found = false; Vector2 best = Vector2.zero; float bestScore = -1f, bestYaw = 0f, bestVar = 1f;
+            int valid = 0;
+            for (int attempt = 0; attempt < 300 && valid < samples; attempt++)
             {
                 float x = (float)(rng.NextDouble() * 2.0 - 1.0) * halfExtent;
                 float z = (float)(rng.NextDouble() * 2.0 - 1.0) * halfExtent;
@@ -192,14 +228,31 @@ public class ResourceField : NetworkBehaviour
                 float variation = 0.85f + (float)rng.NextDouble() * 0.3f;
                 var p = new Vector2(x, z);
 
-                if (BlocksPlacement(p, radius, trunkPos, trunkRad)) continue;
-                AddNode(type, p, yaw, radius, variation);
-                break;
+                if (BlocksPlacement(p, radius, trunkPos, trunkRad, -1)) continue;
+                valid++;
+                float score = ClearanceFromNodes(p, -1);
+                if (score > bestScore) { bestScore = score; best = p; bestYaw = yaw; bestVar = variation; found = true; }
             }
+            if (found) AddNode(type, best, bestYaw, radius, bestVar);
         }
     }
 
-    private bool BlocksPlacement(Vector2 p, float radius, List<Vector2> trunkPos, List<float> trunkRad)
+    /// <summary>Distance from p to the nearest existing node (bigger = more isolated). ignoreSlot is skipped.</summary>
+    private float ClearanceFromNodes(Vector2 p, int ignoreSlot)
+    {
+        float best = 1e9f;
+        for (int i = 0; i < nodes.Count; i++)
+        {
+            if (i == ignoreSlot) continue;
+            if (ignoreSlot >= 0 && Charges(i) <= 0 && !IsLarge(i)) continue;   // an empty small slot is not in the world right now
+            var q = new Vector2(nodes[i].position.x, nodes[i].position.z);
+            best = Mathf.Min(best, Vector2.Distance(p, q) - nodes[i].radius);
+        }
+        return best;
+    }
+
+    /// <summary>True if a resource of this radius cannot stand at p. ignoreSlot (>= 0) is the slot being moved.</summary>
+    private bool BlocksPlacement(Vector2 p, float radius, List<Vector2> trunkPos, List<float> trunkRad, int ignoreSlot)
     {
         for (int s = 0; s < 4; s++)
         {
@@ -214,6 +267,9 @@ public class ResourceField : NetworkBehaviour
         }
         for (int i = 0; i < nodes.Count; i++)
         {
+            if (i == ignoreSlot) continue;
+            // While moving a small resource (ignoreSlot >= 0) only objects that are in the world right now count.
+            if (ignoreSlot >= 0 && Charges(i) <= 0 && !IsLargeType(nodes[i].type)) continue;
             var q = new Vector2(nodes[i].position.x, nodes[i].position.z);
             float r = nodes[i].radius + radius + 0.25f;
             if ((p - q).sqrMagnitude < r * r) return true;
@@ -242,6 +298,10 @@ public class ResourceField : NetworkBehaviour
         go.transform.localScale = scale;
         go.AddComponent<MeshFilter>().sharedMesh = mesh;
         var mr = go.AddComponent<MeshRenderer>(); mr.sharedMaterial = material;
+        // Cheap, visually identical savings: resource objects are plain lit boxes, they need no probe sampling or motion vectors.
+        mr.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
+        mr.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
+        mr.motionVectorGenerationMode = MotionVectorGenerationMode.ForceNoMotion;
         mr.shadowCastingMode = (type == ResourceType.Twig || type == ResourceType.Pebble) ? UnityEngine.Rendering.ShadowCastingMode.Off : UnityEngine.Rendering.ShadowCastingMode.On;
 
         // Small objects: a slightly generous trigger box (easy to aim at, never blocks movement).
@@ -271,11 +331,30 @@ public class ResourceField : NetworkBehaviour
         else ApplyAll();
     }
 
+    private void OnPositionsChanged(NetworkListEvent<Vector3> e)
+    {
+        if (e.Type == NetworkListEvent<Vector3>.EventType.Value) ApplyPosition(e.Index);
+        else for (int i = 0; i < nodes.Count; i++) ApplyPosition(i);
+    }
+
+    /// <summary>Moves a slot's object to the position the server says it has (only differs after a replenishment).</summary>
+    private void ApplyPosition(int i)
+    {
+        if (i < 0 || i >= nodes.Count || i >= slotPositions.Count || nodes[i].go == null) return;
+        var target = slotPositions[i];
+        var n = nodes[i];
+        if ((new Vector2(n.position.x, n.position.z) - new Vector2(target.x, target.z)).sqrMagnitude < 0.0001f) return;
+        var lp = n.go.transform.localPosition; lp.x = target.x; lp.z = target.z; n.go.transform.localPosition = lp;
+        n.position = new Vector3(target.x, n.position.y, target.z);
+        nodes[i] = n;
+    }
+
     private void ApplyAll() { for (int i = 0; i < nodes.Count; i++) ApplyNode(i); }
 
     private void ApplyNode(int i)
     {
         if (i < 0 || i >= nodes.Count || nodes[i].go == null) return;
+        ApplyPosition(i);
         var n = nodes[i];
         int c = Charges(i);
         n.go.SetActive(c > 0);
@@ -327,7 +406,8 @@ public class ResourceField : NetworkBehaviour
         byte left = (byte)(charges[id] - 1);
         charges[id] = left;
         inventory.ServerAdd(wood, stone, hay);
-        if (left == 0) respawnAt[id] = Time.time + (IsLarge(id) ? largeRespawnSeconds : smallRespawnSeconds);
+        // Large resources come back in place after a delay. Small ones do not: they are replenished (see below).
+        if (left == 0 && IsLarge(id)) respawnAt[id] = Time.time + largeRespawnSeconds;
         return true;
     }
 
@@ -335,16 +415,87 @@ public class ResourceField : NetworkBehaviour
     {
         if (!IsServer || !Ready) return;
 
+        replenishTimer += Time.deltaTime;
+        if (replenishTimer >= replenishIntervalSeconds) { replenishTimer = 0f; ServerReplenishSmall(); }
+
         respawnTimer += Time.deltaTime;
         if (respawnTimer < 0.5f) return;
         respawnTimer = 0f;
 
         for (int i = 0; i < nodes.Count; i++)
         {
+            if (!IsLarge(i)) continue;                                              // small ones are handled by replenishment
             if (charges[i] > 0 || Time.time < respawnAt[i]) continue;
-            if (PlayerNear(nodes[i])) { respawnAt[i] = Time.time + 2f; continue; } // try again shortly
+            if (PlayerNear(nodes[i]) || BuildingNear(nodes[i].position, nodes[i].radius)) { respawnAt[i] = Time.time + 2f; continue; } // try again shortly
             charges[i] = (byte)MaxCharges(nodes[i].type);
         }
+    }
+
+    /// <summary>
+    /// Server only. Counts the small resources that exist; for each type below its maximum, puts depleted slots back
+    /// into the world at NEW random valid positions until the maximum is reached. Nothing spawns when the maximum
+    /// is already reached, so the number of small resources can never grow beyond it.
+    /// </summary>
+    public int ServerReplenishSmall()
+    {
+        if (!IsServer || !Ready) return 0;
+        int spawned = 0;
+        foreach (var type in new[] { ResourceType.Twig, ResourceType.Pebble, ResourceType.HayBundle })
+        {
+            int need = MaxCount(type) - ActiveCount(type);
+            for (int i = 0; i < nodes.Count && need > 0; i++)
+            {
+                if (nodes[i].type != type || charges[i] > 0) continue;               // only empty slots of this type
+                if (!TryFindSpot(i, out Vector3 spot)) continue;                      // no valid spot found: try again next time
+                slotPositions[i] = spot;                                              // move first, then show
+                charges[i] = (byte)MaxCharges(type);
+                need--; spawned++;
+            }
+        }
+        return spawned;
+    }
+
+    /// <summary>A random valid position for this small slot: not in trees, spawn pads, resources, players or buildings.</summary>
+    private bool TryFindSpot(int slot, out Vector3 spot)
+    {
+        spot = Vector3.zero;
+        float radius = nodes[slot].radius;
+        int samples = Mathf.Max(1, evenSpreadSamples);
+        bool found = false; float bestScore = -1f; Vector2 best = Vector2.zero; int valid = 0;
+        for (int attempt = 0; attempt < 400 && valid < samples; attempt++)
+        {
+            var p = new Vector2(Random.Range(-halfExtent, halfExtent), Random.Range(-halfExtent, halfExtent));
+            if (BlocksPlacement(p, radius, trunkPositions, trunkRadii, slot)) continue;
+            if (PlayerNearPoint(p, radius) || BuildingNear(new Vector3(p.x, 0f, p.y), radius)) continue;
+            valid++;
+            float score = ClearanceFromNodes(p, slot);       // prefer the most isolated spot: keeps the spread even
+            if (score > bestScore) { bestScore = score; best = p; found = true; }
+        }
+        if (found) spot = new Vector3(best.x, nodes[slot].position.y, best.y);
+        return found;
+    }
+
+    private bool PlayerNearPoint(Vector2 p, float radius)
+    {
+        var manager = NetworkManager;
+        if (manager == null) return false;
+        float limit = radius + respawnPlayerClearance;
+        foreach (var client in manager.ConnectedClientsList)
+        {
+            var player = client.PlayerObject;
+            if (player == null) continue;
+            var d = new Vector2(player.transform.position.x, player.transform.position.z) - p;
+            if (d.sqrMagnitude < limit * limit) return true;
+        }
+        return false;
+    }
+
+    /// <summary>True if a player-built structure overlaps the spot (a resource must never appear inside a building).</summary>
+    private static bool BuildingNear(Vector3 position, float radius)
+    {
+        foreach (var col in Physics.OverlapSphere(new Vector3(position.x, 0.5f, position.z), radius + 0.3f, ~0, QueryTriggerInteraction.Ignore))
+            if (col.GetComponentInParent<BuildingPiece>() != null) return true;
+        return false;
     }
 
     private bool PlayerNear(Node n)

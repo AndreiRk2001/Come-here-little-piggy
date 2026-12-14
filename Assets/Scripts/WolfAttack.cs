@@ -21,15 +21,26 @@ public class WolfAttack : NetworkBehaviour
     [Tooltip("Seconds between attacks. Enforced on the server as well as on the client.")]
     [SerializeField] private float cooldown = 1f;
 
-    [Header("Slash hitbox (in front of the Wolf, follows its facing direction)")]
-    [Tooltip("Width (x), height (y) and depth (z) of the slash box.")]
-    [SerializeField] private Vector3 slashSize = new Vector3(3f, 1f, 1.4f);
-    [Tooltip("Distance from the Wolf's centre line to the middle of the box.")]
+    [Header("Slash hitboxes: ONE attack made of three boxes (in front of the Wolf, follows its facing direction)")]
+    [Tooltip("Width (x), LENGTH along the claw (y) and depth (z) of EACH of the three claw boxes, before tilting.")]
+    [SerializeField] private Vector3 pieceSize = new Vector3(0.4f, 2.3f, 1.4f);
+    [Tooltip("Sideways distance between neighbouring claw boxes.")]
+    [SerializeField] private float pieceSpacing = 0.9f;
+    [Tooltip("Each claw box is lower than its left neighbour by this much, so the three step down diagonally like claw marks.")]
+    [SerializeField] private float pieceStaggerY = 0.25f;
+    [Tooltip("Tilt of every claw (degrees around the forward axis); negative leans the top to the right, like the reference image.")]
+    [SerializeField] private float pieceRollDegrees = -38f;
+    [Header("Claw visual (the reference image, drawn where the boxes are)")]
+    [SerializeField] private Texture2D clawTexture;
+    [SerializeField] private Vector2 clawVisualSize = new Vector2(3.3f, 3.3f);
+    [Tooltip("Distance from the Wolf's centre line to the middle of the middle box.")]
     [SerializeField] private float slashForward = 1.7f;
-    [Tooltip("Height of the box's middle above the Wolf's feet.")]
-    [SerializeField] private float slashHeightAboveFeet = 1f;
-    [Tooltip("How long the slash cube stays visible.")]
-    [SerializeField] private float slashVisibleSeconds = 0.2f;
+    [Tooltip("Height of the slash's middle above the Wolf's feet.")]
+    [SerializeField] private float slashHeightAboveFeet = 1.1f;
+    [Tooltip("Time the claw marks take to be drawn from left to right.")]
+    [SerializeField] private float clawRevealSeconds = 0.15f;
+    [Tooltip("How long the finished claw marks stay before disappearing.")]
+    [SerializeField] private float clawHoldSeconds = 0.1f;
 
     private WolfController wolf;
     private Health ownHealth;
@@ -86,20 +97,56 @@ public class WolfAttack : NetworkBehaviour
         GetSlashBox(out Vector3 center, out Quaternion rotation);
 
         Physics.SyncTransforms(); // make sure remote players' colliders are where their transforms are
-        var colliders = Physics.OverlapBox(center, slashSize * 0.5f, rotation, ~0, QueryTriggerInteraction.Ignore);
 
-        var alreadyHit = new HashSet<Health>(); // one attack damages each player at most once
-        foreach (var col in colliders)
+        // All three boxes are tested in this one call, and share ONE "already hit" set: a player touched by
+        // two or three of the boxes is still damaged exactly once for this attack.
+        var alreadyHit = new HashSet<Health>();
+        for (int i = 0; i < 3; i++)
         {
-            var target = col.GetComponentInParent<Health>();
-            if (target == null || target == ownHealth) continue;                 // not a player / the Wolf itself
-            if (!alreadyHit.Add(target)) continue;                               // already damaged by this attack
-            if (target.TryGetComponent(out PlayerCharacter targetCharacter) && !targetCharacter.HasChosen) continue; // not in the game yet
-            target.TakeDamage(damage);
+            GetPiece(i, center, rotation, out Vector3 piecePos, out Quaternion pieceRot);
+            var colliders = Physics.OverlapBox(piecePos, pieceSize * 0.5f, pieceRot, ~0, QueryTriggerInteraction.Ignore);
+            foreach (var col in colliders)
+            {
+                var target = col.GetComponentInParent<Health>();
+                if (target == null || target == ownHealth) continue;                 // not a player / the Wolf itself
+                if (!alreadyHit.Add(target)) continue;                               // already damaged by this attack
+                if (target.TryGetComponent(out PlayerCharacter targetCharacter) && !targetCharacter.HasChosen) continue; // not in the game yet
+                target.TakeDamage(damage);
+            }
         }
 
         ShowSlashRpc(center, rotation);
     }
+
+    // ------------------------------------------------------------------ read-only info for the F3 debug view
+    // The debug view draws the boxes with the SAME functions the real attack uses (GetSlashBox / GetPiece / pieceSize);
+    // nothing here is a copy of the hitbox geometry.
+
+    public int Damage => damage;
+    public float Cooldown => cooldown;
+    public Vector3 HitboxSize => pieceSize;
+    public float PieceSpacing => pieceSpacing;
+    public float PieceStagger => pieceStaggerY;
+    public float PieceRoll => pieceRollDegrees;
+    public float SlashForward => slashForward;
+    public float SlashHeight => slashHeightAboveFeet;
+
+    /// <summary>The three boxes as they would be if the Wolf attacked right now.</summary>
+    public void GetCurrentBoxes(Vector3[] centers, Quaternion[] rotations)
+    {
+        GetSlashBox(out Vector3 center, out Quaternion rotation);
+        for (int i = 0; i < 3; i++) GetPiece(i, center, rotation, out centers[i], out rotations[i]);
+    }
+
+    /// <summary>The three boxes of the most recent attack (exactly what the server tested). LastAttackTime is -1 if none yet.</summary>
+    public void GetLastAttackBoxes(Vector3[] centers, Quaternion[] rotations)
+    {
+        for (int i = 0; i < 3; i++) GetPiece(i, lastAttackCenter, lastAttackRotation, out centers[i], out rotations[i]);
+    }
+
+    public float LastAttackTime { get; private set; } = -1f;
+    private Vector3 lastAttackCenter;
+    private Quaternion lastAttackRotation = Quaternion.identity;
 
     private void GetSlashBox(out Vector3 center, out Quaternion rotation)
     {
@@ -109,27 +156,58 @@ public class WolfAttack : NetworkBehaviour
         center.y = feetY + slashHeightAboveFeet;
     }
 
+    /// <summary>
+    /// Piece 0 = left, 1 = middle, 2 = right claw. All three lean the same way (like the three marks in the
+    /// reference image) and step down from left to right.
+    /// </summary>
+    private void GetPiece(int index, Vector3 center, Quaternion rotation, out Vector3 position, out Quaternion pieceRotation)
+    {
+        float side = index - 1; // -1, 0, +1
+        var local = new Vector3(side * pieceSpacing, -side * pieceStaggerY, 0f);
+        position = center + rotation * local;
+        pieceRotation = rotation * Quaternion.Euler(0f, 0f, pieceRollDegrees);
+    }
+
     // ------------------------------------------------------------------ visual (every peer)
 
     [Rpc(SendTo.Everyone)]
     private void ShowSlashRpc(Vector3 center, Quaternion rotation)
     {
-        var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
-        var col = cube.GetComponent<Collider>();
-        col.enabled = false;
-        Destroy(col); // purely visual: the cube never takes part in physics
-
-        cube.name = "WolfSlash";
-        cube.transform.SetPositionAndRotation(center, rotation);
-        cube.transform.localScale = slashSize;
+        // Remember where this attack's boxes were (for the F3 debug view); same values on every peer.
+        lastAttackCenter = center; lastAttackRotation = rotation; LastAttackTime = Time.time;
 
         if (slashMaterial == null)
         {
             var shader = Shader.Find("Universal Render Pipeline/Unlit");
-            if (shader != null) slashMaterial = new Material(shader) { color = new Color(1f, 0.95f, 0.55f, 1f) };
+            if (shader != null)
+            {
+                // Transparent, double-sided, textured with the claw-mark image (black marks, transparent elsewhere).
+                slashMaterial = new Material(shader);
+                slashMaterial.SetFloat("_Surface", 1f);
+                slashMaterial.SetFloat("_Blend", 0f);
+                slashMaterial.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                slashMaterial.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                slashMaterial.SetFloat("_ZWrite", 0f);
+                slashMaterial.SetFloat("_Cull", 0f);
+                slashMaterial.SetOverrideTag("RenderType", "Transparent");
+                slashMaterial.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                slashMaterial.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+                if (clawTexture != null) slashMaterial.SetTexture("_BaseMap", clawTexture);
+                slashMaterial.SetColor("_BaseColor", Color.white);
+            }
         }
-        if (slashMaterial != null) cube.GetComponent<Renderer>().sharedMaterial = slashMaterial;
 
-        Destroy(cube, slashVisibleSeconds);
+        // One quad showing the reference image, centred on the slash. It is visual only; the damage comes from
+        // the three claw boxes tested on the server.
+        var mark = new GameObject("WolfClawMark");
+        mark.transform.SetPositionAndRotation(center, rotation);
+        mark.transform.localScale = new Vector3(clawVisualSize.x, clawVisualSize.y, 1f);
+        mark.AddComponent<MeshFilter>();
+        var renderer = mark.AddComponent<MeshRenderer>();
+        renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        renderer.receiveShadows = false;
+        if (slashMaterial != null) renderer.sharedMaterial = slashMaterial;
+        // Drawn from the Wolf's left to its right, then removed shortly after it is complete.
+        mark.AddComponent<ClawMarkReveal>().Begin(clawRevealSeconds, clawHoldSeconds);
     }
 }

@@ -71,12 +71,23 @@ public class FirstPersonController : NetworkBehaviour
     private float baseFov;
     private float crouchAmount; // 0 = standing, 1 = fully crouched (smoothed)
 
-    private bool CanControl => character == null || character.HasChosen;
+    // A dead player cannot move, jump, sprint or crouch (the death screen takes over).
+    private bool CanControl => (character == null || character.HasChosen) && (health == null || health.IsAlive);
+    private Health health;
+
+    /// <summary>Owner only: puts the player back on their designated spawn point (used by revive).</summary>
+    public void RespawnAtSpawnPoint()
+    {
+        if (!IsOwner) return;
+        MoveToSpawnPoint();
+        verticalVelocity = 0f;
+    }
 
     private void Awake()
     {
         controller = GetComponent<CharacterController>();
         character = GetComponent<PlayerCharacter>();
+        health = GetComponent<Health>();
 
         standHeight = controller.height;
         standCenterY = controller.center.y;

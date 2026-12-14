@@ -1,6 +1,7 @@
 using System;
 using Unity.Netcode;
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 /// <summary>
 /// A player's personal inventory (Wood and Stone only). The server is the only writer; only the owning client
@@ -16,10 +17,21 @@ public class Inventory : NetworkBehaviour
     private readonly NetworkVariable<int> hay = new NetworkVariable<int>(
         0, NetworkVariableReadPermission.Owner, NetworkVariableWritePermission.Server);
 
+    [Header("Creative mode (testing feature)")]
+    [Tooltip("Master switch. The SERVER checks it too: untick to disable Creative Mode entirely (e.g. for a release build).")]
+    [SerializeField] private bool allowCreativeMode = true;
+    [SerializeField] private Key creativeKey = Key.K;
+
+    // Per player. Server writes (only through SetCreativeRpc, which checks allowCreativeMode), everyone reads.
+    private readonly NetworkVariable<bool> creative = new NetworkVariable<bool>(false);
+
+    /// <summary>The REAL amounts. They are never touched by Creative Mode.</summary>
     public int Wood => wood.Value;
     public int Stone => stone.Value;
     public int Hay => hay.Value;
+    public bool Creative => creative.Value;
     public event Action Changed;
+    private bool wasCreativeKey;
 
     private PlayerCharacter character;
     private GUIStyle style;
@@ -32,6 +44,7 @@ public class Inventory : NetworkBehaviour
         wood.OnValueChanged += OnValueChanged;
         stone.OnValueChanged += OnValueChanged;
         hay.OnValueChanged += OnValueChanged;
+        creative.OnValueChanged += OnCreativeChanged;
         Refresh();
     }
 
@@ -40,16 +53,39 @@ public class Inventory : NetworkBehaviour
         wood.OnValueChanged -= OnValueChanged;
         stone.OnValueChanged -= OnValueChanged;
         hay.OnValueChanged -= OnValueChanged;
+        creative.OnValueChanged -= OnCreativeChanged;
     }
 
     private void OnValueChanged(int previous, int now) => Refresh();
+    private void OnCreativeChanged(bool previous, bool now) => Refresh();
 
     private void Refresh()
     {
-        woodText = "Wood: " + wood.Value;
-        stoneText = "Stone: " + stone.Value;
-        hayText = "Hay: " + hay.Value;
+        // In Creative Mode the UI shows infinity; the real numbers underneath stay as they were.
+        woodText = creative.Value ? "Wood: ∞" : "Wood: " + wood.Value;
+        stoneText = creative.Value ? "Stone: ∞" : "Stone: " + stone.Value;
+        hayText = creative.Value ? "Hay: ∞" : "Hay: " + hay.Value;
         Changed?.Invoke();
+    }
+
+    private void Update()
+    {
+        if (!IsSpawned || !IsOwner || !allowCreativeMode) return;
+        if (character != null && !character.HasChosen) return;
+
+        var keyboard = Keyboard.current;
+        bool held = keyboard != null && keyboard[creativeKey].isPressed;
+        bool pressed = held && !wasCreativeKey;   // one toggle per physical key press, never while held
+        wasCreativeKey = held;
+        if (pressed) SetCreativeRpc(!creative.Value);
+    }
+
+    /// <summary>The server decides: only the owner may ask, and only if Creative Mode is allowed at all.</summary>
+    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+    private void SetCreativeRpc(bool on)
+    {
+        if (!allowCreativeMode) return;
+        creative.Value = on;
     }
 
     /// <summary>Server only.</summary>
@@ -59,6 +95,36 @@ public class Inventory : NetworkBehaviour
         if (woodAmount > 0) wood.Value += woodAmount;
         if (stoneAmount > 0) stone.Value += stoneAmount;
         if (hayAmount > 0) hay.Value += hayAmount;
+    }
+
+    /// <summary>Server only. Empties the real inventory (used when a dead player is revived: a fresh start).</summary>
+    public void ServerResetAll()
+    {
+        if (!IsServer) return;
+        wood.Value = 0;
+        stone.Value = 0;
+        hay.Value = 0;
+    }
+
+    public bool CanAfford(int woodCost, int stoneCost, int hayCost) =>
+        creative.Value || (wood.Value >= woodCost && stone.Value >= stoneCost && hay.Value >= hayCost);
+
+    /// <summary>Server only. Takes the whole cost or nothing (never a partial payment). Free in Creative Mode.</summary>
+    public bool ServerTrySpend(int woodCost, int stoneCost, int hayCost)
+    {
+        if (!IsServer || !CanAfford(woodCost, stoneCost, hayCost)) return false;
+        if (creative.Value) return true;   // the server's own flag: nothing is taken, the real inventory is untouched
+        wood.Value -= woodCost;
+        stone.Value -= stoneCost;
+        hay.Value -= hayCost;
+        return true;
+    }
+
+    /// <summary>Server only. Gives back a cost taken by ServerTrySpend (used if a placement fails after paying).</summary>
+    public void ServerRefund(int woodCost, int stoneCost, int hayCost)
+    {
+        if (creative.Value) return;   // nothing was taken in Creative Mode, so nothing is given back
+        ServerAdd(woodCost, stoneCost, hayCost);
     }
 
     private void OnGUI()
@@ -77,6 +143,16 @@ public class Inventory : NetworkBehaviour
         DrawShadowed(r, stoneText);
         r.y += h;
         DrawShadowed(r, hayText);
+
+        if (creative.Value)
+        {
+            var banner = new GUIStyle(style) { alignment = TextAnchor.UpperCenter, fontSize = Mathf.RoundToInt(26f * scale) };
+            banner.normal.textColor = new Color(0f, 0f, 0f, 0.8f);
+            var br = new Rect(0f, 16f * scale, Screen.width, 36f * scale);
+            GUI.Label(new Rect(br.x + 1.5f, br.y + 1.5f, br.width, br.height), "CREATIVE MODE  (K to turn off)", banner);
+            banner.normal.textColor = new Color(1f, 0.85f, 0.2f);
+            GUI.Label(br, "CREATIVE MODE  (K to turn off)", banner);
+        }
     }
 
     private void DrawShadowed(Rect r, string text)
