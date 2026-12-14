@@ -42,8 +42,8 @@ public class ResourceField : NetworkBehaviour
 
     [Header("Gathering")]
     [SerializeField] private float interactDistance = 3f;
-    [SerializeField] private float smallGatherSeconds = 2f;
-    [SerializeField] private float largeGatherSeconds = 8f;
+    [SerializeField] private float smallGatherSeconds = 1f;
+    [SerializeField] private float largeGatherSeconds = 7f;
     [Tooltip("Extra distance the SERVER allows on top of interactDistance (network latency, object size).")]
     [SerializeField] private float serverDistanceTolerance = 1.8f;
 
@@ -52,11 +52,12 @@ public class ResourceField : NetworkBehaviour
     [SerializeField] private Vector2Int twigWood = new Vector2Int(1, 2);
     [Tooltip("Pebble: Stone, inclusive random range.")]
     [SerializeField] private Vector2Int pebbleStone = new Vector2Int(1, 2);
-    [SerializeField] private int logWood = 5;
-    [SerializeField] private int rockStone = 5;
+    [Tooltip("Large rewards: inclusive random range PER gather (each node has several charges).")]
+    [SerializeField] private Vector2Int logWood = new Vector2Int(5, 10);
+    [SerializeField] private Vector2Int rockStone = new Vector2Int(5, 10);
     [Tooltip("Hay bundle: Hay, inclusive random range.")]
     [SerializeField] private Vector2Int hayBundleHay = new Vector2Int(1, 2);
-    [SerializeField] private int hayPileHay = 5;
+    [SerializeField] private Vector2Int hayPileHay = new Vector2Int(5, 10);
     [Tooltip("Shared charges per Fallen Log / Large Rock / Large Hay Pile (shared by ALL players).")]
     [SerializeField] private int largeCharges = 3;
 
@@ -397,10 +398,10 @@ public class ResourceField : NetworkBehaviour
         {
             case ResourceType.Twig: wood = Random.Range(twigWood.x, twigWood.y + 1); break;
             case ResourceType.Pebble: stone = Random.Range(pebbleStone.x, pebbleStone.y + 1); break;
-            case ResourceType.Log: wood = logWood; break;
-            case ResourceType.Rock: stone = rockStone; break;
+            case ResourceType.Log: wood = Random.Range(logWood.x, logWood.y + 1); break;
+            case ResourceType.Rock: stone = Random.Range(rockStone.x, rockStone.y + 1); break;
             case ResourceType.HayBundle: hay = Random.Range(hayBundleHay.x, hayBundleHay.y + 1); break;
-            default: hay = hayPileHay; break;
+            default: hay = Random.Range(hayPileHay.x, hayPileHay.y + 1); break;
         }
 
         byte left = (byte)(charges[id] - 1);

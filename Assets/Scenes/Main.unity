@@ -669,15 +669,15 @@ MonoBehaviour:
   spawnCircleRadius: 3
   spawnClearRadius: 2.5
   interactDistance: 3
-  smallGatherSeconds: 2
-  largeGatherSeconds: 8
+  smallGatherSeconds: 1
+  largeGatherSeconds: 7
   serverDistanceTolerance: 1.8
   twigWood: {x: 1, y: 2}
   pebbleStone: {x: 1, y: 2}
-  logWood: 5
-  rockStone: 5
+  logWood: {x: 5, y: 10}
+  rockStone: {x: 5, y: 10}
   hayBundleHay: {x: 1, y: 2}
-  hayPileHay: 5
+  hayPileHay: {x: 5, y: 10}
   largeCharges: 3
   largeRespawnSeconds: 60
   respawnPlayerClearance: 1.2
