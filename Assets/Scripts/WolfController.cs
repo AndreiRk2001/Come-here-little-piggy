@@ -232,7 +232,36 @@ public class WolfController : NetworkBehaviour
 
         Vector3 horizontal = (transform.right * input.x + transform.forward * input.y) * speed;
         Vector3 velocity = horizontal + Vector3.up * verticalVelocity;
-        controller.Move(velocity * Time.deltaTime);
+        Vector3 delta = velocity * Time.deltaTime;
+
+        // DAY: the Wolf slides along the edge of the Forest Zone instead of crossing it (no snapping back, so no
+        // rubber-banding). If it is already outside (e.g. day just began) it is left alone: the server relocates it.
+        if (cycle == null) cycle = FindAnyObjectByType<DayNightCycle>();
+        if (cycle != null && cycle.WolfRestricted && cycle.Zone != null && cycle.Zone.Contains(transform.position, 0.01f))
+        {
+            var clamped = cycle.Zone.Clamp(transform.position + delta);
+            delta.x = clamped.x - transform.position.x;
+            delta.z = clamped.z - transform.position.z;
+        }
+        controller.Move(delta);
+    }
+
+    private DayNightCycle cycle;
+
+    /// <summary>True while this player is the Wolf (the player has chosen it and this controller is the active one).</summary>
+    public bool IsActiveWolf => enabled && character != null && character.HasChosen;
+
+    /// <summary>Server only: moves the Wolf to a safe spot (the owner moves itself; its transform then syncs to everyone).</summary>
+    public void ServerTeleport(Vector3 position) { if (IsServer) TeleportRpc(position); }
+
+    [Rpc(SendTo.Owner)]
+    private void TeleportRpc(Vector3 position)
+    {
+        controller.enabled = false;   // a CharacterController ignores direct position changes while enabled
+        transform.position = position;
+        controller.enabled = true;
+        verticalVelocity = 0f;
+        if (TryGetComponent(out Unity.Netcode.Components.NetworkTransform nt)) nt.Teleport(position, transform.rotation, transform.localScale);
     }
 
     /// <summary>Applies the crouch pose on top of the Wolf's standing body: collider, eye height and mesh.</summary>
