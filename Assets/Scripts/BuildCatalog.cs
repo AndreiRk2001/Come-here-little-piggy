@@ -36,6 +36,9 @@ public class BuildCatalog : ScriptableObject
         public int wood;
         public int stone;
         public int hay;
+        [Header("Durability")]
+        [Tooltip("UNDEFINED IN THE DESIGN: hit points of one placed piece of this item (the value in the asset is a placeholder).")]
+        public int maxHealth = 100;
         [Header("Placement")]
         [Tooltip("Unused by the structural rules (a piece's height now comes from what supports it). Kept for old data.")]
         public float heightOffset;

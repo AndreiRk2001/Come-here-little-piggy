@@ -41,7 +41,12 @@ public class ResourceGatherer : NetworkBehaviour
     public int TargetId => targetId;
     public int GatheringId => gatheringId;
     public int ServerNode => serverNode;
-    public float Progress => gatheringId >= 0 && field != null ? Mathf.Clamp01((Time.time - gatherStart) / field.GatherSeconds(gatheringId)) : 0f;
+    public float Progress => gatheringId >= 0 && gatherDuration > 0f ? Mathf.Clamp01((Time.time - gatherStart) / gatherDuration) : 0f;
+
+    // The duration is fixed when gathering BEGINS (base value, or the buffed one if the Apple buff is running), so a
+    // buff that runs out half way through does not make the bar jump backwards.
+    private float gatherDuration;
+    private float serverDuration;
 
     private void Awake()
     {
@@ -110,6 +115,7 @@ public class ResourceGatherer : NetworkBehaviour
         {
             gatheringId = targetId;
             gatherStart = Time.time;
+            gatherDuration = f.GatherSecondsFor(gatheringId, this);
             BeginGatherRpc(gatheringId);
         }
     }
@@ -137,7 +143,7 @@ public class ResourceGatherer : NetworkBehaviour
     private void BeginGatherRpc(int id)
     {
         var f = Field();
-        if (f != null && f.ServerValidate(this, id, out _)) { serverNode = id; serverStart = Time.time; }
+        if (f != null && f.ServerValidate(this, id, out _)) { serverNode = id; serverStart = Time.time; serverDuration = f.GatherSecondsFor(id, this); }
         else serverNode = -1;
     }
 
@@ -148,7 +154,7 @@ public class ResourceGatherer : NetworkBehaviour
         if (f == null || serverNode != id) return;       // never began (or was cancelled by damage)
         serverNode = -1;
         // The client claims it held E long enough; the server checks (a little slack for latency/frame timing).
-        if (Time.time - serverStart < f.GatherSeconds(id) * 0.85f) return;
+        if (Time.time - serverStart < serverDuration * 0.85f) return;
         f.ServerTryCollect(this, id, out _);
     }
 

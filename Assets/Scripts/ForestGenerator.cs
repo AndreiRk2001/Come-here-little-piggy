@@ -105,6 +105,26 @@ public class ForestGenerator : MonoBehaviour
     public float HalfExtent => halfExtent;
     public float ClearRadius => clearRadius;
 
+    private List<Vector3> treeScales = new List<Vector3>();
+    private List<int> treeVariantOf = new List<int>();
+
+    public int TreeCount { get { EnsureGenerated(); return positions.Count; } }
+
+    /// <summary>World-space box of tree i (centre and size): the tree prefab's mesh bounds scaled by this tree's scale.</summary>
+    public bool TryGetTreeBounds(int i, out Vector3 center, out Vector3 size)
+    {
+        center = size = Vector3.zero;
+        EnsureGenerated();
+        if (i < 0 || i >= positions.Count || i >= treeScales.Count) return false;
+        var prefab = variants[treeVariantOf[i]].prefab;
+        var filter = prefab != null ? prefab.GetComponent<MeshFilter>() : null;
+        if (filter == null || filter.sharedMesh == null) return false;
+        var b = filter.sharedMesh.bounds; var s = treeScales[i];
+        center = transform.TransformPoint(new Vector3(positions[i].x + b.center.x * s.x, b.center.y * s.y, positions[i].y + b.center.z * s.z));
+        size = new Vector3(b.size.x * s.x, b.size.y * s.y, b.size.z * s.z);
+        return true;
+    }
+
     private void OnEnable()
     {
         Generate();
@@ -218,6 +238,7 @@ public class ForestGenerator : MonoBehaviour
         }
 
         BuildMatrices(variantOf, tintOf, scales, rotations, tintCount);
+        treeScales = scales; treeVariantOf = variantOf;   // kept so other systems (apple trees) can size things to each tree
         if (Application.isPlaying && trunkColliders) CreateColliders(variantOf, scales);
         generated = true;
     }

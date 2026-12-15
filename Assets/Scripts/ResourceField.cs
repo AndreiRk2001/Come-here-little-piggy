@@ -44,6 +44,11 @@ public class ResourceField : NetworkBehaviour
     [SerializeField] private float interactDistance = 3f;
     [SerializeField] private float smallGatherSeconds = 1f;
     [SerializeField] private float largeGatherSeconds = 7f;
+    [Header("Apple buff (stone gathering)")]
+    [Tooltip("While the Apple buff is active, a Pebble takes this fraction of the normal small gather time (0.5 = twice as fast).")]
+    [SerializeField] private float pebbleBuffFactor = 0.5f;
+    [Tooltip("While the Apple buff is active, a Large Rock takes exactly this many seconds (the normal 7 s is not changed).")]
+    [SerializeField] private float rockBuffedSeconds = 5f;
     [Tooltip("Extra distance the SERVER allows on top of interactDistance (network latency, object size).")]
     [SerializeField] private float serverDistanceTolerance = 1.8f;
 
@@ -118,7 +123,25 @@ public class ResourceField : NetworkBehaviour
     public int Charges(int id) => id >= 0 && id < charges.Count ? charges[id] : 0;
     public bool IsLarge(int id) => IsLargeType(nodes[id].type);
     private static bool IsLargeType(ResourceType t) => t == ResourceType.Log || t == ResourceType.Rock || t == ResourceType.HayPile;
+    /// <summary>The BASE duration (never changed by buffs).</summary>
     public float GatherSeconds(int id) => IsLarge(id) ? largeGatherSeconds : smallGatherSeconds;
+
+    /// <summary>
+    /// The duration for one player: the base value, except while that player has the Apple buff. Then Pebbles take half
+    /// the configured small time, and Large Rocks take exactly rockBuffedSeconds. Nothing else changes and no base value
+    /// is ever overwritten, so when the buff ends the original durations apply again by themselves.
+    /// </summary>
+    public float GatherSecondsFor(int id, ResourceGatherer who)
+    {
+        float baseSeconds = GatherSeconds(id);
+        if (who == null || !who.TryGetComponent(out AppleBuff buff) || !buff.IsActive) return baseSeconds;
+        switch (nodes[id].type)
+        {
+            case ResourceType.Pebble: return smallGatherSeconds * pebbleBuffFactor;
+            case ResourceType.Rock: return rockBuffedSeconds;
+            default: return baseSeconds;
+        }
+    }
 
     public bool TryGetNode(Collider collider, out int id) => byCollider.TryGetValue(collider, out id);
 
@@ -384,6 +407,27 @@ public class ResourceField : NetworkBehaviour
         float distance = Vector3.Distance(eye, nodes[id].collider.ClosestPoint(eye));
         if (distance > interactDistance + serverDistanceTolerance) { reason = "out of range"; return false; }
         return true;
+    }
+
+    /// <summary>True if this collider belongs to a SMALL gatherable (Twig, Pebble, Small Hay): those never block building.</summary>
+    public bool IsSmallPickup(Collider collider) => byCollider.TryGetValue(collider, out int id) && !IsLarge(id);
+
+    /// <summary>
+    /// Server only. Removes (empties) the small pickups whose colliders overlap this box, e.g. under a new Foundation.
+    /// Large resources are never touched. The slot is replenished elsewhere by the normal 60 s top-up.
+    /// Returns how many were removed.
+    /// </summary>
+    public int ServerClearSmallInArea(Vector3 center, Vector3 halfExtents, Quaternion rotation)
+    {
+        if (!IsServer || !IsSpawned) return 0;
+        int removed = 0;
+        foreach (var col in Physics.OverlapBox(center, halfExtents, rotation, ~0, QueryTriggerInteraction.Collide))
+        {
+            if (!byCollider.TryGetValue(col, out int id) || IsLarge(id) || Charges(id) <= 0) continue;
+            charges[id] = 0;
+            removed++;
+        }
+        return removed;
     }
 
     /// <summary>Server only. Consumes one charge and rewards the collecting player (and nobody else).</summary>

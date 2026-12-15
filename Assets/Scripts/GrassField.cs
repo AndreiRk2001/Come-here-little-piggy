@@ -211,6 +211,35 @@ public class GrassField : MonoBehaviour
         generated = true;
     }
 
+    /// <summary>
+    /// Removes every grass tuft inside this (rotated) box, e.g. where a Foundation was placed. Every peer calls it with
+    /// the same box, so the cleared patch looks the same everywhere. Only tufts whose root lies inside the box are removed.
+    /// </summary>
+    public int ClearArea(Vector3 center, Vector3 halfExtents, Quaternion rotation)
+    {
+        if (!generated) return 0;
+        var inverse = Quaternion.Inverse(rotation);
+        var box = new Bounds(center, Vector3.zero); box.Expand(halfExtents.magnitude * 2f);
+        int removed = 0;
+        for (int c = 0; c < chunkMatrices.Length; c++)
+        {
+            if (!chunkBounds[c].Intersects(box)) continue;
+            for (int s = 0; s < chunkMatrices[c].Length; s++)
+            {
+                var data = chunkMatrices[c][s];
+                var keep = new List<Matrix4x4>(data.Length);
+                foreach (var m in data)
+                {
+                    var local = inverse * ((Vector3)m.GetColumn(3) - center);
+                    bool inside = Mathf.Abs(local.x) <= halfExtents.x && Mathf.Abs(local.z) <= halfExtents.z && Mathf.Abs(local.y) <= halfExtents.y + 1f;
+                    if (inside) removed++; else keep.Add(m);
+                }
+                if (keep.Count != data.Length) { chunkMatrices[c][s] = keep.ToArray(); totalTufts -= data.Length - keep.Count; }
+            }
+        }
+        return removed;
+    }
+
     private bool NearSpawn(Vector2 p, Vector2[] spawns)
     {
         foreach (var s in spawns)

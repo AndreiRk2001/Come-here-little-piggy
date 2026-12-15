@@ -27,9 +27,9 @@ public class WolfController : NetworkBehaviour
 
     [Header("Body")]
     [Tooltip("Height multiplier relative to the pig body (collider height, mesh and eye height).")]
-    [SerializeField] private float heightScale = 2f;
+    [SerializeField] private float heightScale = 1.7f;   // was 2.0; reduced by 15% (2.0 x 0.85)
     [Tooltip("Thickness multiplier relative to the pig body (collider radius and mesh).")]
-    [SerializeField] private float widthScale = 1.15f;
+    [SerializeField] private float widthScale = 0.9775f;   // was 1.15; reduced by 15% (1.15 x 0.85)
 
     [Header("Movement")]
     [SerializeField] private float walkSpeed = 5f;

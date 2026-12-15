@@ -19,6 +19,7 @@ MonoBehaviour:
     wood: 15
     stone: 5
     hay: 10
+    maxHealth: 100
     heightOffset: 0
     allowOnOtherPieces: 0
     parts:
@@ -58,6 +59,7 @@ MonoBehaviour:
     wood: 8
     stone: 0
     hay: 6
+    maxHealth: 100
     heightOffset: 0
     allowOnOtherPieces: 0
     parts:
@@ -87,6 +89,7 @@ MonoBehaviour:
     wood: 4
     stone: 2
     hay: 0
+    maxHealth: 100
     heightOffset: 0
     allowOnOtherPieces: 0
     parts:
@@ -101,6 +104,7 @@ MonoBehaviour:
     wood: 3
     stone: 1
     hay: 0
+    maxHealth: 100
     heightOffset: 0
     allowOnOtherPieces: 1
     parts:
@@ -115,6 +119,7 @@ MonoBehaviour:
     wood: 3
     stone: 0
     hay: 4
+    maxHealth: 100
     heightOffset: 0
     allowOnOtherPieces: 1
     parts:

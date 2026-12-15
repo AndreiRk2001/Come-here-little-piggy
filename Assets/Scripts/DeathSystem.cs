@@ -15,6 +15,8 @@ using UnityEngine;
 public class DeathSystem : NetworkBehaviour
 {
     [SerializeField] private string deathMessage = "The wolf ate you!";
+    [Tooltip("Shown instead when the player starved (Pig or Wolf).")]
+    [SerializeField] private string hungerDeathMessage = "You died of hunger!";
     [Tooltip("The server ignores a second revive request arriving within this many seconds.")]
     [SerializeField] private float reviveCooldown = 1f;
 
@@ -65,6 +67,8 @@ public class DeathSystem : NetworkBehaviour
 
         health.ServerRevive();                 // HP back to 100 (no invulnerability)
         if (inventory != null) inventory.ServerResetAll();   // Wood, Stone and Hay back to 0
+        if (TryGetComponent(out Hunger hunger)) hunger.ServerResetFull();   // a full stomach again
+        if (TryGetComponent(out AppleBuff buff)) buff.ServerClear();         // fresh start: no leftover buff
         RespawnRpc();                          // the owner moves their own player (movement is owner-driven)
     }
 
@@ -92,9 +96,10 @@ public class DeathSystem : NetworkBehaviour
         titleStyle.fontSize = Mathf.RoundToInt(54f * scale);
         titleStyle.normal.textColor = new Color(0f, 0f, 0f, 0.9f);
         var title = new Rect(0, Screen.height * 0.28f, Screen.width, 90f * scale);
-        GUI.Label(new Rect(title.x + 3f, title.y + 3f, title.width, title.height), deathMessage, titleStyle);
+        string message = health.Cause == DeathCause.Hunger ? hungerDeathMessage : deathMessage;   // the cause is synced with the death
+        GUI.Label(new Rect(title.x + 3f, title.y + 3f, title.width, title.height), message, titleStyle);
         titleStyle.normal.textColor = new Color(1f, 0.25f, 0.2f);
-        GUI.Label(title, deathMessage, titleStyle);
+        GUI.Label(title, message, titleStyle);
 
         if (buttonStyle == null) buttonStyle = new GUIStyle(GUI.skin.button) { fontStyle = FontStyle.Bold };
         buttonStyle.fontSize = Mathf.RoundToInt(24f * scale);

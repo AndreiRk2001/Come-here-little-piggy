@@ -143,6 +143,17 @@ public class DayNightCycle : NetworkBehaviour
     {
         state.Value = new CycleState { phase = (byte)phase, index = index, startTime = startTime, duration = DurationOf(phase) };
         if (phase == CyclePhase.Day) ServerRelocateWolvesIfOutside(0f);   // night just ended: bring any Wolf back into the forest
+
+        // Hunger: a new night resets "has the Wolf eaten tonight"; the end of a night charges a hungry Wolf one segment.
+        if (index > 0 || phase == CyclePhase.Night)
+        {
+            foreach (var client in NetworkManager.ConnectedClientsList)
+            {
+                var player = client.PlayerObject;
+                if (player == null || !player.TryGetComponent(out Hunger hunger)) continue;
+                if (phase == CyclePhase.Night) hunger.ServerNightStarted(); else hunger.ServerNightEnded();
+            }
+        }
     }
 
     private void Update()

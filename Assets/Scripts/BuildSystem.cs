@@ -49,6 +49,8 @@ public class BuildSystem : NetworkBehaviour
     [SerializeField] private float supportTolerance = 0.2f;
     [Tooltip("Ground under a foundation may differ by at most this much between its centre and corners.")]
     [SerializeField] private float groundFlatnessTolerance = 0.15f;
+    [Tooltip("A new Roof is refused if another Roof's centre is closer than this (same place). Roofs on neighbouring cells are 3 m apart.")]
+    [SerializeField] private float roofSamePlaceDistance = 2f;
 
     [Header("Placement")]
     [Tooltip("How far in front of the player a structure can be placed.")]
@@ -64,6 +66,7 @@ public class BuildSystem : NetworkBehaviour
     private Health health;
     private Inventory inventory;
     private Camera playerCamera;
+    private ResourceField resourceField;
 
     // owner state
     private bool menuOpen;
@@ -321,6 +324,14 @@ public class BuildSystem : NetworkBehaviour
                     Consider(pos, YawOf(p));   // directly on top of that wall (the next level)
                 }
             }
+            else if (kind == BuildCatalog.PieceKind.Roof && pk == BuildCatalog.PieceKind.Roof)
+            {
+                // the next roof of a roof field: one grid cell to the side, so roofs tile into a complete square
+                Consider(pos + rot * new Vector3(gridSize, 0f, 0f), YawOf(p));
+                Consider(pos + rot * new Vector3(-gridSize, 0f, 0f), YawOf(p));
+                Consider(pos + rot * new Vector3(0f, 0f, gridSize), YawOf(p));
+                Consider(pos + rot * new Vector3(0f, 0f, -gridSize), YawOf(p));
+            }
             else if (kind == BuildCatalog.PieceKind.Roof && pk == BuildCatalog.PieceKind.Wall)
             {
                 // the roof's centre sits one half-cell to either side of a wall, so that wall is on its edge
@@ -445,7 +456,9 @@ public class BuildSystem : NetworkBehaviour
                 {
                     if (KindOf(p) != BuildCatalog.PieceKind.Roof) continue;
                     var d = p.transform.position - new Vector3(desired.x, topY, desired.z);
-                    if (Mathf.Abs(d.y) < 0.15f && new Vector2(d.x, d.z).magnitude < 1.2f) return PlaceResult.Obstructed;
+                    // Roofs next to each other legitimately overlap by their overhang (3.2 m wide on a 3 m grid), so only a roof
+                    // practically on top of this spot counts as "the same place".
+                    if (Mathf.Abs(d.y) < 0.15f && new Vector2(d.x, d.z).magnitude < roofSamePlaceDistance) return PlaceResult.Obstructed;
                 }
                 position = new Vector3(desired.x, topY, desired.z);
                 level = topLevel;
@@ -457,15 +470,18 @@ public class BuildSystem : NetworkBehaviour
         // the foundation or walls it stands on / meets, a roof may overlap walls; a foundation overlaps nothing.
         var center = position + rotation * localCenter;
         var half = Vector3.Max(localSize * 0.5f - Vector3.one * 0.02f, Vector3.one * 0.01f);
+        if (resourceField == null) resourceField = FindAnyObjectByType<ResourceField>();
         foreach (var col in Physics.OverlapBox(center, half, rotation, ~0, QueryTriggerInteraction.Collide))
         {
             if (col.gameObject.name == "Ground") continue;                         // the terrain itself
+            if (resourceField != null && resourceField.IsSmallPickup(col)) continue;   // twigs, pebbles, small hay never block building (a Foundation clears them)
             var piece = col.GetComponentInParent<BuildingPiece>();
             if (piece != null)
             {
                 var pk = KindOf(piece);
                 if (item.kind == BuildCatalog.PieceKind.Wall && (pk == BuildCatalog.PieceKind.Foundation || pk == BuildCatalog.PieceKind.Wall)) continue;
                 if (item.kind == BuildCatalog.PieceKind.Roof && (pk == BuildCatalog.PieceKind.Wall || pk == BuildCatalog.PieceKind.Foundation)) continue;
+                if (item.kind == BuildCatalog.PieceKind.Roof && pk == BuildCatalog.PieceKind.Roof) continue;   // neighbouring roofs share an edge; the "same place" rule above stops real duplicates
             }
             return PlaceResult.Obstructed;                                         // tree, rock, log, resource, player, other structure
         }
@@ -541,8 +557,17 @@ public class BuildSystem : NetworkBehaviour
         try
         {
             var instance = Instantiate(buildingPrefab, position, Quaternion.Euler(0f, yaw, 0f));
-            instance.GetComponent<BuildingPiece>().ServerSetup(index, level);
+            instance.GetComponent<BuildingPiece>().ServerSetup(index, level, OwnerClientId);   // the builder owns the piece (only they can repair it)
             instance.GetComponent<NetworkObject>().Spawn();
+
+            // A Foundation clears the small pickups under it (the grass is cleared by the piece itself on every peer).
+            if (item.kind == BuildCatalog.PieceKind.Foundation)
+            {
+                BuildCatalog.LocalBounds(item, out Vector3 lc, out Vector3 ls);
+                var rot = Quaternion.Euler(0f, yaw, 0f);
+                if (resourceField == null) resourceField = FindAnyObjectByType<ResourceField>();
+                if (resourceField != null) resourceField.ServerClearSmallInArea(position + rot * lc, new Vector3(ls.x * 0.5f, ls.y * 0.5f + 0.3f, ls.z * 0.5f), rot);
+            }
         }
         catch (System.Exception e)
         {

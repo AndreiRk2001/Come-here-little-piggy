@@ -721,6 +721,8 @@ MonoBehaviour:
   interactDistance: 3
   smallGatherSeconds: 1
   largeGatherSeconds: 7
+  pebbleBuffFactor: 0.5
+  rockBuffedSeconds: 5
   serverDistanceTolerance: 1.8
   twigWood: {x: 1, y: 2}
   pebbleStone: {x: 1, y: 2}
@@ -736,6 +738,95 @@ MonoBehaviour:
   pebbleMax: 0
   hayBundleMax: 0
   evenSpreadSamples: 8
+--- !u!1 &1039793618
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1039793620}
+  - component: {fileID: 1039793619}
+  - component: {fileID: 1039793621}
+  m_Layer: 0
+  m_Name: AppleTrees
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &1039793619
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1039793618}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Unity.Netcode.Runtime::Unity.Netcode.NetworkObject
+  GlobalObjectIdHash: 127704814
+  InScenePlacedSourceGlobalObjectIdHash: 0
+  GhostObject: {fileID: 0}
+  HasGhost: 0
+  HadBridge: 0
+  m_InScenePlacedDisabledByDefault: 0
+  DeferredDespawnTick: 0
+  Ownership: 1
+  AlwaysReplicateAsRoot: 0
+  SynchronizeTransform: 1
+  m_InScenePlaced: 1
+  ActiveSceneSynchronization: 0
+  SceneMigrationSynchronization: 0
+  SpawnWithObservers: 1
+  DontDestroyWithOwner: 0
+  AutoObjectParentSync: 1
+  SyncOwnerTransformWhenParented: 1
+  AllowOwnerToParent: 0
+  NetworkObjectBridge: {fileID: 0}
+--- !u!4 &1039793620
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1039793618}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1039793621
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1039793618}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ed3361904391ed0429ead1621dc1acd4, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::AppleTrees
+  ShowTopMostFoldoutHeaderGroup: 1
+  forest: {fileID: 1967714766}
+  appleTreeCount: 15
+  applesPerTree: 5
+  seed: 777
+  ripenSeconds: 180
+  startStagger: 0.25
+  regrowDelaySeconds: 30
+  appleDiameter: 0.5
+  fallenApplePrefab: {fileID: 1513704513967293881, guid: 64c64147d4a07614ea411ae96aadad26, type: 3}
+  fallInterval: {x: 20, y: 45}
+  maxFallenApples: 5
+  fallenLifetime: 60
 --- !u!1 &1421986908
 GameObject:
   m_ObjectHideFlags: 0
@@ -1104,3 +1195,4 @@ SceneRoots:
   - {fileID: 735219826}
   - {fileID: 39245642}
   - {fileID: 1878964730}
+  - {fileID: 1039793620}

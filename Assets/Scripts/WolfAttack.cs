@@ -101,19 +101,35 @@ public class WolfAttack : NetworkBehaviour
         // All three boxes are tested in this one call, and share ONE "already hit" set: a player touched by
         // two or three of the boxes is still damaged exactly once for this attack.
         var alreadyHit = new HashSet<Health>();
+        // Buildings: the three boxes together may damage at most ONE building piece (the closest one they touch).
+        BuildingPiece closestPiece = null;
+        float closestPieceDistance = float.MaxValue;
         for (int i = 0; i < 3; i++)
         {
             GetPiece(i, center, rotation, out Vector3 piecePos, out Quaternion pieceRot);
             var colliders = Physics.OverlapBox(piecePos, pieceSize * 0.5f, pieceRot, ~0, QueryTriggerInteraction.Ignore);
             foreach (var col in colliders)
             {
+                var building = col.GetComponentInParent<BuildingPiece>();
+                if (building != null)
+                {
+                    float distance = Vector3.Distance(col.ClosestPoint(transform.position), transform.position);
+                    if (distance < closestPieceDistance) { closestPieceDistance = distance; closestPiece = building; }
+                    continue;
+                }
+
                 var target = col.GetComponentInParent<Health>();
                 if (target == null || target == ownHealth) continue;                 // not a player / the Wolf itself
                 if (!alreadyHit.Add(target)) continue;                               // already damaged by this attack
                 if (target.TryGetComponent(out PlayerCharacter targetCharacter) && !targetCharacter.HasChosen) continue; // not in the game yet
-                target.TakeDamage(damage);
+                bool wasAlive = target.IsAlive;
+                target.TakeDamage(damage, DeathCause.Wolf);
+                // The Wolf ate a Pig: that (and only that) restores one Hunger segment.
+                if (wasAlive && !target.IsAlive && TryGetComponent(out Hunger ownHunger)) ownHunger.ServerFeedWolf();
             }
         }
+
+        if (closestPiece != null) closestPiece.ServerDamage(damage);   // the same damage as against a Pig
 
         ShowSlashRpc(center, rotation);
     }

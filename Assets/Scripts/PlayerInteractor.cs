@@ -1,0 +1,375 @@
+using Unity.Netcode;
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+/// <summary>
+/// What a Pig can do to the things it looks at, besides gathering:
+///  - see the HEALTH BAR of the building piece under the crosshair (only while looking at it);
+///  - hold R on a damaged piece it BUILT to repair it (cost: half the piece's building cost, rounded up);
+///  - hold E on a fallen apple to eat it (gives the Apple buff).
+///
+/// Same pattern as resource gathering: the owner finds the target and shows progress, then asks the server to begin /
+/// complete / cancel; the server re-checks everything (who, what, distance, cost, that the target still exists) before
+/// anything changes. Hit points, costs, ownership and apples are never decided on a client.
+/// </summary>
+public class PlayerInteractor : NetworkBehaviour
+{
+    private enum Kind : byte { None = 0, Repair = 1, Eat = 2, Destroy = 3 }
+
+    [Header("Look")]
+    [Tooltip("A building piece shows its health bar when you look at it from at most this far.")]
+    [SerializeField] private float healthBarDistance = 12f;
+
+    [Header("Repair (R) - UNDEFINED IN THE DESIGN: placeholder values")]
+    [SerializeField] private float repairRange = 4f;
+    [Tooltip("How long R must be held.")]
+    [SerializeField] private float repairSeconds = 1.5f;
+
+    [Header("Eat an apple (E) - UNDEFINED IN THE DESIGN: placeholder values")]
+    [SerializeField] private float eatRange = 4f;
+    [Tooltip("How long E must be held.")]
+    [SerializeField] private float eatSeconds = 1f;
+
+    [Header("Take down a piece you just built (K) - the 10 s window is on the building piece")]
+    [SerializeField] private Key destroyKey = Key.K;
+    [SerializeField] private float destroyRange = 4f;
+    [Tooltip("How long K must be held. UNDEFINED IN THE DESIGN: placeholder.")]
+    [SerializeField] private float destroySeconds = 1f;
+
+    [Tooltip("Extra distance the SERVER allows on top of the range (latency).")]
+    [SerializeField] private float serverRangeTolerance = 2f;
+
+    private PlayerCharacter character;
+    private WolfController wolf;
+    private Health health;
+    private Inventory inventory;
+    private BuildSystem buildSystem;
+    private Camera playerCamera;
+
+    // owner state
+    private BuildingPiece lookPiece;
+    private FallenApple lookApple;
+    private float lookDistance;
+    private Kind activeKind;
+    private ulong activeId;
+    private float activeStart;
+    private bool needRelease;
+    private bool wasR, wasE, wasK;
+
+    // server state (one interaction per player at a time)
+    private Kind serverKind;
+    private ulong serverId;
+    private float serverStart;
+
+    private GUIStyle promptStyle, barStyle;
+
+    public BuildingPiece LookPiece => lookPiece;
+    public FallenApple LookApple => lookApple;
+    public bool Interacting => activeKind != Kind.None;
+    public float RepairSeconds => repairSeconds;
+    public float EatSeconds => eatSeconds;
+    public float Progress => activeKind == Kind.None ? 0f : Mathf.Clamp01((Time.time - activeStart) / Duration(activeKind));
+
+    private float Duration(Kind k) => k == Kind.Repair ? repairSeconds : k == Kind.Destroy ? destroySeconds : eatSeconds;
+
+    public Key DestroyKey => destroyKey;
+
+    /// <summary>
+    /// True while this player is looking at one of their own fresh pieces (K would take it down) or is doing it. K is also
+    /// the Creative Mode key, so Creative Mode does not toggle while this is true.
+    /// </summary>
+    public bool ClaimsDestroyKey => IsSpawned && IsOwner && (activeKind == Kind.Destroy || CanDestroyTarget(lookPiece));
+
+    /// <summary>Only a living Pig that has chosen its character can do any of this.</summary>
+    private bool CanAct => character != null && character.HasChosen && (wolf == null || !wolf.enabled) && (health == null || health.IsAlive);
+
+    /// <summary>Anyone who has chosen a character and is alive (Pig or Wolf) can look at a building and see its health.</summary>
+    private bool CanSee => character != null && character.HasChosen && (health == null || health.IsAlive);
+
+    private void Awake()
+    {
+        character = GetComponent<PlayerCharacter>();
+        wolf = GetComponent<WolfController>();
+        health = GetComponent<Health>();
+        inventory = GetComponent<Inventory>();
+        buildSystem = GetComponent<BuildSystem>();
+    }
+
+    public override void OnNetworkSpawn()
+    {
+        playerCamera = GetComponentInChildren<Camera>(true);
+        if (health != null) health.Changed += OnHealthChanged;
+    }
+
+    public override void OnNetworkDespawn()
+    {
+        if (health != null) health.Changed -= OnHealthChanged;
+        serverKind = Kind.None; activeKind = Kind.None;
+    }
+
+    private void OnHealthChanged(int previous, int now)
+    {
+        if (now >= previous) return;   // only damage interrupts
+        serverKind = Kind.None;
+        if (IsOwner) { activeKind = Kind.None; needRelease = true; }
+    }
+
+    // ------------------------------------------------------------------ cost
+
+    /// <summary>Half of a cost, rounded UP (4 -> 2, 6 -> 3, 5 -> 3, 1 -> 1, 0 -> 0).</summary>
+    public static int HalfRoundedUp(int cost) => cost <= 0 ? 0 : (cost + 1) / 2;
+
+    public static void RepairCost(BuildCatalog.Item item, out int wood, out int stone, out int hay)
+    {
+        wood = HalfRoundedUp(item.wood); stone = HalfRoundedUp(item.stone); hay = HalfRoundedUp(item.hay);
+    }
+
+    // ------------------------------------------------------------------ owner
+
+    private bool PlacingOrMenu => buildSystem != null && (buildSystem.SelectedItem >= 0 || buildSystem.MenuOpen);
+
+    private void Update()
+    {
+        if (!IsSpawned || !IsOwner) return;
+
+        // Only a Pig sees a piece's health bar and can repair, take down or eat: the Wolf gets no building information.
+        bool canLook = CanAct && Cursor.lockState == CursorLockMode.Locked && !PlacingOrMenu;
+        bool canAct = canLook;
+        lookPiece = null; lookApple = null; lookDistance = 0f;
+        if (canLook && playerCamera != null)
+        {
+            var ray = playerCamera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
+            float max = Mathf.Max(healthBarDistance, repairRange, eatRange);
+            // the nearest thing under the crosshair decides: a tree or a wall in front of something hides it
+            if (Physics.Raycast(ray, out var hit, max, ~0, QueryTriggerInteraction.Ignore))
+            {
+                lookPiece = hit.collider.GetComponentInParent<BuildingPiece>();
+                lookApple = lookPiece == null ? hit.collider.GetComponentInParent<FallenApple>() : null;
+                lookDistance = hit.distance;
+                if (lookPiece != null && lookPiece.ItemData == null) lookPiece = null;
+                if (lookApple != null && !lookApple.Landed) lookApple = null;
+            }
+        }
+
+        var kb = Keyboard.current;
+        bool rHeld = kb != null && kb.rKey.isPressed, eHeld = kb != null && kb.eKey.isPressed;
+        bool kHeld = kb != null && kb[destroyKey].isPressed;
+        bool rPressed = rHeld && !wasR, ePressed = eHeld && !wasE, kPressed = kHeld && !wasK;   // own edge detection, like gathering
+        wasR = rHeld; wasE = eHeld; wasK = kHeld;
+        if (!rHeld && !eHeld && !kHeld) needRelease = false;
+
+        // what could be started right now (each has its own key)
+        ulong repairId = CanRepairTarget(lookPiece) ? lookPiece.NetworkObjectId : 0UL;
+        ulong destroyId = CanDestroyTarget(lookPiece) ? lookPiece.NetworkObjectId : 0UL;
+        ulong eatId = lookApple != null && lookDistance <= eatRange ? lookApple.NetworkObjectId : 0UL;
+        bool canRepair = CanRepairTarget(lookPiece), canDestroy = CanDestroyTarget(lookPiece), canEat = lookApple != null && lookDistance <= eatRange;
+
+        if (activeKind != Kind.None)
+        {
+            bool held = activeKind == Kind.Repair ? rHeld : activeKind == Kind.Destroy ? kHeld : eHeld;
+            bool stillThere = activeKind == Kind.Repair ? canRepair && repairId == activeId
+                            : activeKind == Kind.Destroy ? canDestroy && destroyId == activeId
+                            : canEat && eatId == activeId;
+            // cancel: released the key, looked away / at something else, moved out of range, target gone, died...
+            if (!canAct || !held || !stillThere)
+            {
+                CancelRpc(); activeKind = Kind.None; needRelease = held; return;
+            }
+            if (Progress >= 1f)
+            {
+                var k = activeKind; var id = activeId;
+                activeKind = Kind.None; needRelease = true;      // one per press: release and hold again for the next
+                CompleteRpc((byte)k, id);
+            }
+            return;
+        }
+
+        if (canRepair && rPressed && !needRelease && Affordable(lookPiece)) Begin(Kind.Repair, repairId);
+        else if (canDestroy && kPressed && !needRelease) Begin(Kind.Destroy, destroyId);
+        else if (canEat && ePressed && !needRelease) Begin(Kind.Eat, eatId);
+    }
+
+    /// <summary>One of my own pieces, still inside its undo window, close enough.</summary>
+    private bool CanDestroyTarget(BuildingPiece piece) =>
+        piece != null && piece.BuilderClientId == OwnerClientId && piece.DestroyWindowOpen && lookDistance <= destroyRange;
+
+    private bool CanRepairTarget(BuildingPiece piece) =>
+        piece != null && piece.IsDamaged && piece.BuilderClientId == OwnerClientId && lookDistance <= repairRange;
+
+    private bool Affordable(BuildingPiece piece)
+    {
+        if (inventory == null || piece.ItemData == null) return false;
+        RepairCost(piece.ItemData, out int w, out int s, out int h);
+        return inventory.CanAfford(w, s, h);
+    }
+
+    private void Begin(Kind kind, ulong id)
+    {
+        activeKind = kind; activeId = id; activeStart = Time.time;
+        BeginRpc((byte)kind, id);
+    }
+
+    // ------------------------------------------------------------------ server
+
+    private bool ServerFindTarget(ulong id, out NetworkObject obj) =>
+        NetworkManager.SpawnManager.SpawnedObjects.TryGetValue(id, out obj) && obj != null && obj.IsSpawned;
+
+    private float DistanceTo(NetworkObject obj)
+    {
+        var eye = transform.position + Vector3.up * 1.5f;
+        float best = float.MaxValue;
+        foreach (var c in obj.GetComponentsInChildren<Collider>()) best = Mathf.Min(best, Vector3.Distance(c.ClosestPoint(eye), eye));
+        return best;
+    }
+
+    private bool ServerValidate(Kind kind, ulong id)
+    {
+        if (!CanAct || !ServerFindTarget(id, out var obj)) return false;
+        if (kind == Kind.Repair)
+        {
+            if (!obj.TryGetComponent(out BuildingPiece piece)) return false;
+            if (piece.ItemData == null || !piece.IsDamaged || piece.Hp <= 0) return false;
+            if (piece.BuilderClientId != OwnerClientId) return false;                // only the builder may repair
+            if (DistanceTo(obj) > repairRange + serverRangeTolerance) return false;
+            return true;
+        }
+        if (kind == Kind.Destroy)
+        {
+            if (!obj.TryGetComponent(out BuildingPiece piece)) return false;
+            if (piece.BuilderClientId != OwnerClientId) return false;                 // only the builder, never another player's piece
+            if (!piece.DestroyWindowOpen) return false;                                // the 10 s window is over (or the piece is falling)
+            if (DistanceTo(obj) > destroyRange + serverRangeTolerance) return false;
+            return true;
+        }
+        if (kind == Kind.Eat)
+        {
+            if (!obj.TryGetComponent(out FallenApple apple)) return false;
+            if (apple.ServerConsumed || !apple.Landed) return false;
+            if (DistanceTo(obj) > eatRange + serverRangeTolerance) return false;
+            return true;
+        }
+        return false;
+    }
+
+    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+    private void BeginRpc(byte kind, ulong id)
+    {
+        if (ServerValidate((Kind)kind, id)) { serverKind = (Kind)kind; serverId = id; serverStart = Time.time; }
+        else serverKind = Kind.None;
+    }
+
+    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+    private void CancelRpc() => serverKind = Kind.None;
+
+    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+    private void CompleteRpc(byte kind, ulong id)
+    {
+        var k = (Kind)kind;
+        if (serverKind != k || serverId != id) return;      // never began, or was cancelled (e.g. by damage)
+        serverKind = Kind.None;
+        // the client says it held the key long enough; the server checks (a little slack for latency / frame timing)
+        if (Time.time - serverStart < Duration(k) * 0.85f) return;
+        if (!ServerValidate(k, id)) return;                  // everything is re-checked at the moment it happens
+        ServerFindTarget(id, out var obj);
+        if (k == Kind.Repair) ServerRepair(obj.GetComponent<BuildingPiece>());
+        else if (k == Kind.Destroy) obj.GetComponent<BuildingPiece>().ServerRemove();   // no refund, then whatever rested on it falls
+        else ServerEat(obj.GetComponent<FallenApple>());
+    }
+
+    /// <summary>Server only. Heals to full and charges half the build cost; nothing is charged if the repair does not happen.</summary>
+    public bool ServerRepair(BuildingPiece piece)
+    {
+        if (inventory == null || piece == null || piece.ItemData == null) return false;
+        RepairCost(piece.ItemData, out int w, out int s, out int h);
+        if (!inventory.CanAfford(w, s, h)) return false;       // check first ...
+        if (!piece.ServerRepairToFull()) return false;          // ... repair (false if already full: a second request charges nothing) ...
+        inventory.ServerTrySpend(w, s, h);                      // ... and only then pay, in the same server step
+        return true;
+    }
+
+    public bool ServerEat(FallenApple apple)
+    {
+        if (apple == null || !apple.ServerTryConsume()) return false;   // only one player can ever get a given apple
+        if (TryGetComponent(out AppleBuff buff)) buff.ServerApply();
+        return true;
+    }
+
+    // ------------------------------------------------------------------ UI
+
+    private void OnGUI()
+    {
+        if (!IsSpawned || !IsOwner || !CanSee || Cursor.lockState != CursorLockMode.Locked || PlacingOrMenu) return;
+        float scale = Mathf.Clamp(Screen.height / 1080f, 0.6f, 2f);
+        float cx = Screen.width * 0.5f, cy = Screen.height * 0.5f;
+
+        if (activeKind != Kind.None) DrawRing(cx, cy, Progress);
+
+        // health bar of the piece under the crosshair (only while looking at it)
+        if (lookPiece != null && lookDistance <= healthBarDistance && lookPiece.ItemData != null) DrawPieceBar(lookPiece, scale);
+
+        string prompt = null; Color color = Color.white;
+        if (!CanAct) { /* the Wolf only sees the bar: no repair / eat prompts */ }
+        else if (lookPiece != null && lookPiece.IsDamaged && lookPiece.BuilderClientId == OwnerClientId && lookDistance <= repairRange)
+        {
+            RepairCost(lookPiece.ItemData, out int w, out int s, out int h);
+            string cost = (w > 0 ? "Wood " + w + "  " : "") + (s > 0 ? "Stone " + s + "  " : "") + (h > 0 ? "Hay " + h : "");
+            bool ok = Affordable(lookPiece);
+            prompt = ok ? "HOLD R TO REPAIR  (" + cost.Trim() + ")" : "NOT ENOUGH RESOURCES TO REPAIR  (" + cost.Trim() + ")";
+            if (!ok) color = new Color(1f, 0.45f, 0.45f);
+        }
+        else if (lookApple != null && lookDistance <= eatRange) prompt = "HOLD E TO EAT";
+        if (CanAct && CanDestroyTarget(lookPiece))
+        {
+            // the undo prompt goes below the repair prompt when both apply
+            string destroyPrompt = "HOLD K TO DESTROY  (" + Mathf.CeilToInt(lookPiece.DestroyWindowRemaining) + " s)";
+            prompt = prompt == null ? destroyPrompt : prompt + "\n" + destroyPrompt;
+        }
+
+        if (prompt != null)
+        {
+            if (promptStyle == null) promptStyle = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.UpperCenter, fontStyle = FontStyle.Bold };
+            promptStyle.fontSize = Mathf.RoundToInt(20f * scale);
+            var r = new Rect(cx - 300f, cy + 34f * scale, 600f, 64f * scale);
+            promptStyle.normal.textColor = new Color(0f, 0f, 0f, 0.8f);
+            GUI.Label(new Rect(r.x + 1.5f, r.y + 1.5f, r.width, r.height), prompt, promptStyle);
+            promptStyle.normal.textColor = color;
+            GUI.Label(r, prompt, promptStyle);
+        }
+    }
+
+    private void DrawPieceBar(BuildingPiece piece, float scale)
+    {
+        // just above the crosshair, so it is always where the player is looking (never hidden behind other UI)
+        float w = 190f * scale, h = 18f * scale;
+        var bar = new Rect(Screen.width * 0.5f - w * 0.5f, Screen.height * 0.5f - 56f * scale, w, h);
+
+        float f = Mathf.Clamp01(piece.Hp / (float)piece.MaxHp);
+        GUI.color = new Color(0f, 0f, 0f, 0.65f); GUI.DrawTexture(new Rect(bar.x - 2f, bar.y - 2f, bar.width + 4f, bar.height + 4f), Texture2D.whiteTexture);
+        GUI.color = new Color(0.35f, 0.05f, 0.05f, 1f); GUI.DrawTexture(bar, Texture2D.whiteTexture);
+        GUI.color = Color.Lerp(new Color(0.9f, 0.15f, 0.1f), new Color(0.35f, 0.85f, 0.25f), f);
+        GUI.DrawTexture(new Rect(bar.x, bar.y, bar.width * f, bar.height), Texture2D.whiteTexture);
+        GUI.color = Color.white;
+        if (barStyle == null) barStyle = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
+        barStyle.fontSize = Mathf.RoundToInt(12f * scale);
+        barStyle.normal.textColor = Color.white;
+        GUI.Label(bar, piece.ItemData.displayName + "  " + piece.Hp + " / " + piece.MaxHp, barStyle);
+    }
+
+    private static void DrawRing(float cx, float cy, float progress)
+    {
+        const int segments = 96;
+        float scale = Mathf.Clamp(Screen.height / 1080f, 0.6f, 2f);
+        float radius = 24f * scale, len = 7f * scale, thick = 3f * scale;
+        int filled = Mathf.RoundToInt(segments * progress);
+        var matrix = GUI.matrix;
+        for (int i = 0; i < segments; i++)
+        {
+            GUI.matrix = matrix;
+            GUIUtility.RotateAroundPivot(i * 360f / segments, new Vector2(cx, cy));
+            GUI.color = i < filled ? Color.white : new Color(1f, 1f, 1f, 0.28f);
+            GUI.DrawTexture(new Rect(cx - thick * 0.5f, cy - radius - len * 0.5f, thick, len), Texture2D.whiteTexture);
+        }
+        GUI.matrix = matrix;
+        GUI.color = Color.white;
+    }
+}

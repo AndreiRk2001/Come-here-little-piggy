@@ -238,6 +238,9 @@ GameObject:
   - component: {fileID: 6248137849130596877}
   - component: {fileID: 6714416588870424693}
   - component: {fileID: 5057275734667852653}
+  - component: {fileID: 3015543883942452444}
+  - component: {fileID: 8288324879444651011}
+  - component: {fileID: 2127870297674908307}
   m_Layer: 0
   m_Name: Player
   m_TagString: Untagged
@@ -438,8 +441,8 @@ MonoBehaviour:
   cameraRoot: {fileID: 7629164884719103829}
   playerCamera: {fileID: 7638073667192994322}
   bodyVisual: {fileID: 55665775186764334}
-  heightScale: 2
-  widthScale: 1.15
+  heightScale: 1.7
+  widthScale: 0.9775
   walkSpeed: 5
   jumpHeight: 1.2
   gravity: -20
@@ -481,6 +484,9 @@ MonoBehaviour:
   barWidth: 280
   barHeight: 28
   margin: 24
+  hungerHeight: 22
+  buffHeight: 12
+  barGap: 6
 --- !u!114 &5991215074327218420
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -593,6 +599,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::DeathSystem
   ShowTopMostFoldoutHeaderGroup: 1
   deathMessage: The wolf ate you!
+  hungerDeathMessage: You died of hunger!
   reviveCooldown: 1
 --- !u!114 &5057275734667852653
 MonoBehaviour:
@@ -610,3 +617,51 @@ MonoBehaviour:
   toggleKey: 96
   lastAttackShownSeconds: 1.5
   lineWidth: 0.035
+--- !u!114 &3015543883942452444
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7346310242237848648}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 5a1670ddf21a2f54686aaadc682bc3ca, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::Hunger
+  ShowTopMostFoldoutHeaderGroup: 1
+  pigMaxHunger: 100
+  pigDepletionPerSecond: 0
+--- !u!114 &8288324879444651011
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7346310242237848648}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e53f001dd8ea42c488c70bdba3c126bc, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::AppleBuff
+  ShowTopMostFoldoutHeaderGroup: 1
+  buffSeconds: 15
+--- !u!114 &2127870297674908307
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7346310242237848648}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2bd3abce636851146bbd8d1e0e7ae352, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerInteractor
+  ShowTopMostFoldoutHeaderGroup: 1
+  healthBarDistance: 12
+  repairRange: 4
+  repairSeconds: 1.5
+  eatRange: 4
+  eatSeconds: 1
+  serverRangeTolerance: 2

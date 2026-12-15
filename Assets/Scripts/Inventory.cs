@@ -77,7 +77,8 @@ public class Inventory : NetworkBehaviour
         bool held = keyboard != null && keyboard[creativeKey].isPressed;
         bool pressed = held && !wasCreativeKey;   // one toggle per physical key press, never while held
         wasCreativeKey = held;
-        if (pressed) SetCreativeRpc(!creative.Value);
+        // K is also "hold to destroy" a piece you just built: while you look at such a piece, K does that instead
+        if (pressed && !(TryGetComponent(out PlayerInteractor interactor) && interactor.ClaimsDestroyKey)) SetCreativeRpc(!creative.Value);
     }
 
     /// <summary>The server decides: only the owner may ask, and only if Creative Mode is allowed at all.</summary>
