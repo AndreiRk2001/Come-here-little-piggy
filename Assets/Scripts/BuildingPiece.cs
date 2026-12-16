@@ -28,10 +28,14 @@ public class BuildingPiece : NetworkBehaviour
     [SerializeField] private float destroyWindowSeconds = 10f;
 
     [Header("Collapse")]
-    [Tooltip("How long an unsupported piece falls and flashes before it disappears.")]
-    [SerializeField] private float collapseSeconds = 1.75f;
+    [Tooltip("How long an unsupported piece flashes (white / its own colours) AFTER it has landed on the ground, before it disappears.")]
+    [SerializeField] private float collapseSeconds = 0.5f;
+    [Tooltip("If a falling piece has not come to rest after this long (caught on something), it starts flashing anyway.")]
+    [SerializeField] private float maxFallSeconds = 4f;
     [Tooltip("The piece alternates original colours / white at this interval while it falls.")]
-    [SerializeField] private float collapseFlashInterval = 0.12f;
+    [SerializeField] private float collapseFlashInterval = 0.25f;
+    [Tooltip("Colour of the collapse flash: a soft light grey instead of pure white (gentler on the eyes). The damage hit flash stays pure white.")]
+    [SerializeField] private Color collapseFlashColor = new Color(0.62f, 0.62f, 0.62f);
     [SerializeField] private float supportTolerance = 0.2f;
     [SerializeField] private float supportHeightTolerance = 0.3f;
 
@@ -43,6 +47,7 @@ public class BuildingPiece : NetworkBehaviour
     private readonly NetworkVariable<int> hitSerial = new NetworkVariable<int>(0);
     private readonly NetworkVariable<double> placedAt = new NetworkVariable<double>(0d);
     private readonly NetworkVariable<double> collapseStart = new NetworkVariable<double>(0d);   // 0 = standing
+    private readonly NetworkVariable<double> landedAt = new NetworkVariable<double>(0d);        // 0 = still falling
 
     public int ItemIndex => item.Value;
 
@@ -67,7 +72,7 @@ public class BuildingPiece : NetworkBehaviour
     private int pendingItem = -1, pendingLevel;
     private ulong pendingBuilder = ulong.MaxValue;
 
-    private Material whiteMaterial;
+    private Material whiteMaterial, dimMaterial;
     private Renderer[] flashed = new Renderer[0];
     private Material[][] originals = new Material[0][];
     private float flashUntil;
@@ -122,6 +127,7 @@ public class BuildingPiece : NetworkBehaviour
     {
         Restore();
         if (whiteMaterial != null) Destroy(whiteMaterial);
+        if (dimMaterial != null) Destroy(dimMaterial);
         base.OnDestroy();
     }
 
@@ -271,15 +277,21 @@ public class BuildingPiece : NetworkBehaviour
         flashUntil = Time.time + flashSeconds;   // a new hit restarts the timer, never shortens it
     }
 
-    private void BeginFlash()
+    private void BeginFlash(bool dim = false)
     {
+        var shader = Shader.Find("Universal Render Pipeline/Unlit");
+        if (shader == null) return;
         if (whiteMaterial == null)
         {
-            var shader = Shader.Find("Universal Render Pipeline/Unlit");
-            if (shader == null) return;
             whiteMaterial = new Material(shader) { name = "BuildingFlashWhite", hideFlags = HideFlags.DontSave };
             whiteMaterial.SetColor("_BaseColor", Color.white);
         }
+        if (dimMaterial == null)
+        {
+            dimMaterial = new Material(shader) { name = "BuildingFlashDim", hideFlags = HideFlags.DontSave };
+            dimMaterial.SetColor("_BaseColor", collapseFlashColor);
+        }
+        var flashMaterial = dim ? dimMaterial : whiteMaterial;
 
         var list = new List<Renderer>();
         foreach (var r in GetComponentsInChildren<Renderer>(false)) if (r.enabled && r.sharedMaterials.Length > 0) list.Add(r);
@@ -289,7 +301,7 @@ public class BuildingPiece : NetworkBehaviour
         {
             originals[i] = flashed[i].sharedMaterials;
             var white = new Material[originals[i].Length];
-            for (int m = 0; m < white.Length; m++) white[m] = whiteMaterial;
+            for (int m = 0; m < white.Length; m++) white[m] = flashMaterial;
             flashed[i].sharedMaterials = white;
         }
         flashing = true;
@@ -301,13 +313,30 @@ public class BuildingPiece : NetworkBehaviour
 
         if (Collapsing)
         {
-            double elapsed = NetworkManager.ServerTime.Time - collapseStart.Value;
-            // alternate original colours / white from the shared clock, so every peer flashes in step
-            bool white = ((int)(elapsed / collapseFlashInterval) & 1) == 0;
-            if (white && !flashing) BeginFlash();
+            double now = NetworkManager.ServerTime.Time;
+
+            // The server decides when the piece has landed (it simulates the fall): it must nearly stand still on something.
+            if (IsServer && landedAt.Value <= 0d)
+            {
+                double falling = now - collapseStart.Value;
+                var body = GetComponent<Rigidbody>();
+                bool still = body == null || (body.linearVelocity.sqrMagnitude < 0.04f && body.angularVelocity.sqrMagnitude < 0.2f);
+                if ((falling > 0.3 && still) || falling > maxFallSeconds) landedAt.Value = now;
+            }
+
+            if (landedAt.Value <= 0d)
+            {
+                if (flashing) Restore();     // still in the air: no flashing yet
+                return;
+            }
+
+            // on the ground: alternate original colours / white from the shared clock, so every peer flashes in step
+            double onGround = now - landedAt.Value;
+            bool white = ((int)(onGround / collapseFlashInterval) & 1) == 0;
+            if (white && !flashing) BeginFlash(true);
             else if (!white && flashing) Restore();
 
-            if (IsServer && elapsed >= collapseSeconds) { NetworkObject.Despawn(true); ServerRecheckSupport(); }
+            if (IsServer && onGround >= collapseSeconds) { NetworkObject.Despawn(true); ServerRecheckSupport(); }
             return;
         }
 

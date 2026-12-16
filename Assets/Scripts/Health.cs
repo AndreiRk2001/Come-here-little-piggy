@@ -25,6 +25,11 @@ public class Health : NetworkBehaviour
     public bool IsAlive => current.Value > 0;
     public DeathCause Cause => (DeathCause)deathCause.Value;
 
+    // How the body falls over (0 = on its back, 1 = onto its left side, 2 = onto its right side). Chosen by the server at the
+    // moment of death and replicated, so every player sees the body fall the same way.
+    private readonly NetworkVariable<byte> fallStyle = new NetworkVariable<byte>(0);
+    public int FallStyle => fallStyle.Value;
+
     /// <summary>Raised on every copy when the value changes: (previous, current).</summary>
     public event Action<int, int> Changed;
 
@@ -59,7 +64,7 @@ public class Health : NetworkBehaviour
 
         int before = current.Value;
         int after = Mathf.Max(0, before - amount);
-        if (before > 0 && after <= 0) deathCause.Value = (byte)cause;   // set first, so the death is never seen without its cause
+        if (before > 0 && after <= 0) { deathCause.Value = (byte)cause; fallStyle.Value = (byte)UnityEngine.Random.Range(0, 3); }   // set first, so the death is never seen without its cause
         current.Value = after;
         return before - after;
     }
@@ -69,6 +74,7 @@ public class Health : NetworkBehaviour
     {
         if (!IsServer || !IsSpawned || current.Value <= 0) return;
         deathCause.Value = (byte)cause;
+        fallStyle.Value = (byte)UnityEngine.Random.Range(0, 3);
         current.Value = 0;
     }
 }

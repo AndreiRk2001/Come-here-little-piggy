@@ -173,7 +173,9 @@ public class WolfAttackDebug : NetworkBehaviour
             text += "3 claw hitboxes = ONE attack (each target hit once)\n";
             text += "Each box (W x L x D):  " + sz.x.ToString("0.00") + " x " + sz.y.ToString("0.00") + " x " + sz.z.ToString("0.00") + " m\n";
             text += "Spacing " + any.PieceSpacing.ToString("0.00") + "  stagger " + any.PieceStagger.ToString("0.00") + "  tilt " + any.PieceRoll.ToString("0") + " deg\n";
-            text += "Box centre: " + any.SlashForward.ToString("0.00") + " m in front, " + any.SlashHeight.ToString("0.00") + " m above feet\n";
+            var eye = any.TryGetComponent(out WolfController eyeOwner) ? eyeOwner.EyePosition : any.transform.position;
+            text += "Claw centre: " + Vector3.Distance(eye, centers[1]).ToString("0.00") + " m from the eye (max " + any.SlashForward.ToString("0.00") + "; less = it landed on something)\n";
+            text += "Close zone: any Pig within " + any.ProximityRadius.ToString("0.0") + " m of the body, in front, is hit\n";
             text += "Reach from the Wolf's centre:  " + minZ.ToString("0.00") + " to " + maxZ.ToString("0.00") + " m forward\n";
             text += "Width: " + minX.ToString("0.00") + " to +" + maxX.ToString("0.00") + " m   Height: " + minY.ToString("0.00") + " to " + maxY.ToString("0.00") + " m above feet\n";
             text += "Damage " + any.Damage + "   Cooldown " + any.Cooldown.ToString("0.0") + " s\n";

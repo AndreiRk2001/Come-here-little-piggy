@@ -174,6 +174,8 @@ public class WolfController : NetworkBehaviour
         var mouse = Mouse.current;
         if (mouse == null) return;
 
+        if (Time.time < lookFrozenUntil) return;   // hit-stop: the view holds still for a few hundredths of a second
+
         Vector2 delta = mouse.delta.ReadValue() * mouseSensitivity;
 
         transform.Rotate(Vector3.up, delta.x);
@@ -217,7 +219,8 @@ public class WolfController : NetworkBehaviour
         // FOV widens while sprinting.
         if (playerCamera != null)
         {
-            float targetFov = baseFov + (sprinting ? sprintFovBoost : 0f);
+            float punch = Time.time < fovPunchUntil ? fovPunch * ((fovPunchUntil - Time.time) / fovPunchTotal) : 0f;   // the swing kick fades out
+            float targetFov = baseFov + (sprinting ? sprintFovBoost : 0f) + punch;
             playerCamera.fieldOfView = Mathf.Lerp(playerCamera.fieldOfView, targetFov, fovChangeSpeed * Time.deltaTime);
         }
 
@@ -247,6 +250,51 @@ public class WolfController : NetworkBehaviour
     }
 
     private DayNightCycle cycle;
+
+    /// <summary>Look pitch in degrees: positive = looking down, negative = up (the same value the camera uses). Owner only.</summary>
+    public float Pitch => pitch;
+
+    // ---- attack feel (owner only, camera only: nothing here ever moves or slows the Wolf)
+    private float shakeUntil, shakeTotal, shakeMagnitude;
+    private float fovPunch, fovPunchUntil, fovPunchTotal;
+    private Vector3 cameraBaseLocal;
+    private bool cameraBaseKnown, shaking;
+
+    private float lookFrozenUntil;
+
+    public Transform BodyVisual => bodyVisual;
+
+    /// <summary>Owner only: where the camera is looking right now (world space). The attack is aimed with this.</summary>
+    public Vector3 LookDirection => cameraRoot != null ? cameraRoot.forward : transform.forward;
+
+    /// <summary>Owner only: ignores mouse look for "seconds" (a tiny hit-stop). Movement is not touched.</summary>
+    public void FreezeLook(float seconds) { if (IsOwner && seconds > 0f) lookFrozenUntil = Time.time + seconds; }
+
+    /// <summary>Owner only: the field of view opens by "degrees" and settles back over "seconds" (a swing "kick").</summary>
+    public void PunchFov(float degrees, float seconds)
+    {
+        if (!IsOwner || degrees <= 0f || seconds <= 0f) return;
+        fovPunch = degrees; fovPunchTotal = seconds; fovPunchUntil = Time.time + seconds;
+    }
+
+    /// <summary>Owner only: a small camera shake (a hit).</summary>
+    public void Shake(float magnitude, float seconds) { if (!IsOwner) return; shakeMagnitude = magnitude; shakeTotal = Mathf.Max(0.01f, seconds); shakeUntil = Time.time + seconds; }
+
+    private void LateUpdate()
+    {
+        if (!IsSpawned || !IsOwner || playerCamera == null) return;
+        if (!cameraBaseKnown) { cameraBaseLocal = playerCamera.transform.localPosition; cameraBaseKnown = true; }
+        if (Time.time < shakeUntil)
+        {
+            float k = (shakeUntil - Time.time) / shakeTotal;
+            playerCamera.transform.localPosition = cameraBaseLocal + Random.insideUnitSphere * (shakeMagnitude * k);
+            shaking = true;
+        }
+        else if (shaking) { playerCamera.transform.localPosition = cameraBaseLocal; shaking = false; }
+    }
+
+    /// <summary>The Wolf's eye (camera pivot) in world space. Kept up to date on every peer (also on the server).</summary>
+    public Vector3 EyePosition => cameraRoot != null ? cameraRoot.position : transform.position + Vector3.up * 2.5f;
 
     /// <summary>True while this player is the Wolf (the player has chosen it and this controller is the active one).</summary>
     public bool IsActiveWolf => enabled && character != null && character.HasChosen;

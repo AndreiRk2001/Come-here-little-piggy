@@ -107,8 +107,20 @@ public class ForestGenerator : MonoBehaviour
 
     private List<Vector3> treeScales = new List<Vector3>();
     private List<int> treeVariantOf = new List<int>();
+    private List<Quaternion> treeRotations = new List<Quaternion>();
 
     public int TreeCount { get { EnsureGenerated(); return positions.Count; } }
+
+    /// <summary>The model-to-world matrix of tree i (exactly how it is drawn) and which tree model it uses.</summary>
+    public bool TryGetTreeMatrix(int i, out Matrix4x4 matrix, out int variant)
+    {
+        matrix = Matrix4x4.identity; variant = -1;
+        EnsureGenerated();
+        if (i < 0 || i >= positions.Count || i >= treeScales.Count || i >= treeRotations.Count) return false;
+        matrix = transform.localToWorldMatrix * Matrix4x4.TRS(new Vector3(positions[i].x, 0f, positions[i].y), treeRotations[i], treeScales[i]);
+        variant = treeVariantOf[i];
+        return true;
+    }
 
     /// <summary>World-space box of tree i (centre and size): the tree prefab's mesh bounds scaled by this tree's scale.</summary>
     public bool TryGetTreeBounds(int i, out Vector3 center, out Vector3 size)
@@ -238,7 +250,7 @@ public class ForestGenerator : MonoBehaviour
         }
 
         BuildMatrices(variantOf, tintOf, scales, rotations, tintCount);
-        treeScales = scales; treeVariantOf = variantOf;   // kept so other systems (apple trees) can size things to each tree
+        treeScales = scales; treeVariantOf = variantOf; treeRotations = rotations;   // kept so other systems (apple trees) can size things to each tree
         if (Application.isPlaying && trunkColliders) CreateColliders(variantOf, scales);
         generated = true;
     }

@@ -241,6 +241,8 @@ GameObject:
   - component: {fileID: 3015543883942452444}
   - component: {fileID: 8288324879444651011}
   - component: {fileID: 2127870297674908307}
+  - component: {fileID: 5038761882679633688}
+  - component: {fileID: 3814563109379025674}
   m_Layer: 0
   m_Name: Player
   m_TagString: Untagged
@@ -507,11 +509,26 @@ MonoBehaviour:
   pieceStaggerY: 0.25
   pieceRollDegrees: -38
   clawTexture: {fileID: 2800000, guid: 43e5c9274d2059b4a97489329a830c97, type: 3}
-  clawVisualSize: {x: 3.3, y: 3.3}
-  slashForward: 1.7
+  hitboxScale: 0.75
+  clawVisualSize: {x: 1.65, y: 1.65}
+  clawPivot: {x: 0.474, y: 0.582}
+  slashForward: 2
+  slashSurfaceOffset: 0.08
   slashHeightAboveFeet: 1.1
   clawRevealSeconds: 0.15
   clawHoldSeconds: 0.1
+  slashSpeedMultiplier: 1.4375
+  swingFovKick: 4
+  swingFovSeconds: 0.12
+  proximityRadius: 1.2
+  proximityHalfAngle: 80
+  hitMarkSeconds: 0.2
+  hitStopSeconds: 0.04
+  shakeMagnitude: 0.05
+  shakeSeconds: 0.12
+  maxAttackRange: 3.2
+  maxPitchDegrees: 85
+  maxOriginError: 3
 --- !u!114 &4087175216159908582
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -526,7 +543,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::Inventory
   ShowTopMostFoldoutHeaderGroup: 1
   allowCreativeMode: 1
-  creativeKey: 25
+  creativeKey: 26
 --- !u!114 &6927954182526728558
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -567,6 +584,7 @@ MonoBehaviour:
   maxWallLevels: 3
   supportTolerance: 0.2
   groundFlatnessTolerance: 0.15
+  roofSamePlaceDistance: 2
   maxPlaceDistance: 7
   serverDistanceTolerance: 3
   halfExtent: 48
@@ -664,4 +682,38 @@ MonoBehaviour:
   repairSeconds: 1.5
   eatRange: 4
   eatSeconds: 1
+  destroyKey: 25
+  destroyRange: 4
+  destroySeconds: 1
   serverRangeTolerance: 2
+--- !u!114 &5038761882679633688
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7346310242237848648}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d053c136dbb84c14987ce63c48258c31, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::ControlsHelpUI
+  ShowTopMostFoldoutHeaderGroup: 1
+  buttonSize: 24
+  margin: 10
+  buttonOpacity: 0.55
+--- !u!114 &3814563109379025674
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7346310242237848648}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 39e75d17cba44ba44ad612e19e49efe8, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::DeathTopple
+  fallSeconds: 0.55
+  bounceDegrees: 9
+  bounceSeconds: 0.28

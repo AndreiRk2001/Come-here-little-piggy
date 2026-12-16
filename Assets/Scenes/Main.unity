@@ -409,6 +409,66 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 50, y: -30, z: 0}
+--- !u!1 &292401006
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 292401008}
+  - component: {fileID: 292401007}
+  m_Layer: 0
+  m_Name: ForestFog
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &292401007
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 292401006}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 68d7c87c205909a4aaf187ba5ea16603, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::ForestFog
+  zone: {fileID: 39245641}
+  radiusOffset: 0
+  fogShader: {fileID: 4800000, guid: 97fe00ad074409c4682185fdf1749f94, type: 3}
+  thickness: 2
+  height: 9
+  solidFraction: 0.5
+  segments: 96
+  density: 1.1
+  opacity: 1
+  dayColor: {r: 0.82, g: 0.87, b: 0.92, a: 1}
+  wispiness: 0.3
+  wispScale: 0.07
+  driftSpeed: 0.015
+  visibleAbove: 0.75
+  goneBelow: 0.4125
+  seed: 4242
+--- !u!4 &292401008
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 292401006}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &387467675
 GameObject:
   m_ObjectHideFlags: 0
@@ -816,13 +876,15 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::AppleTrees
   ShowTopMostFoldoutHeaderGroup: 1
   forest: {fileID: 1967714766}
-  appleTreeCount: 15
-  applesPerTree: 5
+  appleTreeCount: 57
+  applesPerTreeMin: 1
+  applesPerTreeMax: 2
   seed: 777
+  anchors: {fileID: 11400000, guid: 05d2537fc5cdb264cb8c7f489cb1077c, type: 2}
   ripenSeconds: 180
   startStagger: 0.25
   regrowDelaySeconds: 30
-  appleDiameter: 0.5
+  appleDiameter: 0.375
   fallenApplePrefab: {fileID: 1513704513967293881, guid: 64c64147d4a07614ea411ae96aadad26, type: 3}
   fallInterval: {x: 20, y: 45}
   maxFallenApples: 5
@@ -1011,7 +1073,7 @@ MonoBehaviour:
   nightAmbientIntensity: 0.2
   nightSkyExposure: 0.12
   nightSkyTint: {r: 0.12, g: 0.15, b: 0.3, a: 1}
-  timerScreenY: 0.09
+  timerScreenY: 0.06
 --- !u!1 &1967714764
 GameObject:
   m_ObjectHideFlags: 0
@@ -1196,3 +1258,4 @@ SceneRoots:
   - {fileID: 39245642}
   - {fileID: 1878964730}
   - {fileID: 1039793620}
+  - {fileID: 292401008}

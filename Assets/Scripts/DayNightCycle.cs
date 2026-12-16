@@ -69,7 +69,7 @@ public class DayNightCycle : NetworkBehaviour
 
     [Header("UI")]
     [Tooltip("Vertical position of the timer, as a fraction of the screen height (0 = top, 0.5 = middle).")]
-    [SerializeField, Range(0f, 0.5f)] private float timerScreenY = 0.09f;
+    [SerializeField, Range(0f, 0.5f)] private float timerScreenY = 0.06f;
 
     private readonly NetworkVariable<CycleState> state = new NetworkVariable<CycleState>(default, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
 
@@ -93,6 +93,9 @@ public class DayNightCycle : NetworkBehaviour
     public float DayDuration => dayDuration;
     public float NightDuration => nightDuration;
     public ForestZone Zone => forestZone;
+
+    /// <summary>1 = full day light, 0 = full night, as currently shown (other visuals, like the fog, follow it).</summary>
+    public float Daylight => shownDaylight < 0f ? 1f : shownDaylight;
     public bool WolfRestricted => restrictWolfDuringDay && IsReady && Phase == CyclePhase.Day;
 
     /// <summary>Seconds left in the current phase, from the synchronised server clock (never below 0 or above the phase length).</summary>
@@ -353,12 +356,14 @@ public class DayNightCycle : NetworkBehaviour
             timerStyle = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
             phaseStyle = new GUIStyle(timerStyle);
         }
-        timerStyle.fontSize = Mathf.RoundToInt(44f * scale);
-        phaseStyle.fontSize = Mathf.RoundToInt(22f * scale);
+        // 25% smaller than before (44 -> 33 and 22 -> 16.5), and a little higher on the screen
+        const float hudScale = 0.75f;
+        timerStyle.fontSize = Mathf.RoundToInt(44f * hudScale * scale);
+        phaseStyle.fontSize = Mathf.RoundToInt(22f * hudScale * scale);
 
         float y = Screen.height * timerScreenY;
-        DrawOutlined(new Rect(0f, y, Screen.width, 28f * scale), day ? "DAY" : "NIGHT", phaseStyle, day ? new Color(1f, 0.9f, 0.4f) : new Color(0.6f, 0.7f, 1f));
-        DrawOutlined(new Rect(0f, y + 26f * scale, Screen.width, 54f * scale), Format(Remaining), timerStyle, Color.white);
+        DrawOutlined(new Rect(0f, y, Screen.width, 28f * hudScale * scale), day ? "DAY" : "NIGHT", phaseStyle, day ? new Color(1f, 0.9f, 0.4f) : new Color(0.6f, 0.7f, 1f));
+        DrawOutlined(new Rect(0f, y + 26f * hudScale * scale, Screen.width, 54f * hudScale * scale), Format(Remaining), timerStyle, Color.white);
 
         // Creative Mode testing tools, top-left under the FPS / players text
         var local = NetworkManager != null && NetworkManager.LocalClient != null ? NetworkManager.LocalClient.PlayerObject : null;

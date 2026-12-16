@@ -20,7 +20,7 @@ public class Inventory : NetworkBehaviour
     [Header("Creative mode (testing feature)")]
     [Tooltip("Master switch. The SERVER checks it too: untick to disable Creative Mode entirely (e.g. for a release build).")]
     [SerializeField] private bool allowCreativeMode = true;
-    [SerializeField] private Key creativeKey = Key.K;
+    [SerializeField] private Key creativeKey = Key.L;   // was K; K is now "hold to destroy a piece you just built"
 
     // Per player. Server writes (only through SetCreativeRpc, which checks allowCreativeMode), everyone reads.
     private readonly NetworkVariable<bool> creative = new NetworkVariable<bool>(false);
@@ -30,6 +30,7 @@ public class Inventory : NetworkBehaviour
     public int Stone => stone.Value;
     public int Hay => hay.Value;
     public bool Creative => creative.Value;
+    public Key CreativeKey => creativeKey;
     public event Action Changed;
     private bool wasCreativeKey;
 
@@ -77,8 +78,7 @@ public class Inventory : NetworkBehaviour
         bool held = keyboard != null && keyboard[creativeKey].isPressed;
         bool pressed = held && !wasCreativeKey;   // one toggle per physical key press, never while held
         wasCreativeKey = held;
-        // K is also "hold to destroy" a piece you just built: while you look at such a piece, K does that instead
-        if (pressed && !(TryGetComponent(out PlayerInteractor interactor) && interactor.ClaimsDestroyKey)) SetCreativeRpc(!creative.Value);
+        if (pressed) SetCreativeRpc(!creative.Value);
     }
 
     /// <summary>The server decides: only the owner may ask, and only if Creative Mode is allowed at all.</summary>
@@ -137,22 +137,27 @@ public class Inventory : NetworkBehaviour
         if (style == null) style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.UpperRight, fontStyle = FontStyle.Bold };
         style.fontSize = Mathf.RoundToInt(22f * scale);
 
-        float w = 260f * scale, h = 30f * scale, m = 20f * scale;
-        var r = new Rect(Screen.width - w - m, m, w, h);
-        DrawShadowed(r, woodText);
-        r.y += h;
-        DrawShadowed(r, stoneText);
-        r.y += h;
-        DrawShadowed(r, hayText);
+        // The Wolf does not gather or build, so it has no Wood / Stone / Hay to show.
+        bool isWolf = TryGetComponent(out WolfController wolfController) && wolfController.IsActiveWolf;
+        if (!isWolf)
+        {
+            float w = 260f * scale, h = 30f * scale, m = 20f * scale;
+            var r = new Rect(Screen.width - w - m, m, w, h);
+            DrawShadowed(r, woodText);
+            r.y += h;
+            DrawShadowed(r, stoneText);
+            r.y += h;
+            DrawShadowed(r, hayText);
+        }
 
         if (creative.Value)
         {
             var banner = new GUIStyle(style) { alignment = TextAnchor.UpperCenter, fontSize = Mathf.RoundToInt(26f * scale) };
             banner.normal.textColor = new Color(0f, 0f, 0f, 0.8f);
             var br = new Rect(0f, 16f * scale, Screen.width, 36f * scale);
-            GUI.Label(new Rect(br.x + 1.5f, br.y + 1.5f, br.width, br.height), "CREATIVE MODE  (K to turn off)", banner);
+            GUI.Label(new Rect(br.x + 1.5f, br.y + 1.5f, br.width, br.height), "CREATIVE MODE  (" + creativeKey + " to turn off)", banner);
             banner.normal.textColor = new Color(1f, 0.85f, 0.2f);
-            GUI.Label(br, "CREATIVE MODE  (K to turn off)", banner);
+            GUI.Label(br, "CREATIVE MODE  (" + creativeKey + " to turn off)", banner);
         }
     }
 

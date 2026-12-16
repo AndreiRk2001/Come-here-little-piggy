@@ -18,9 +18,13 @@ public class AppleTrees : NetworkBehaviour
     [Header("Apple trees")]
     [SerializeField] private ForestGenerator forest;
     [Tooltip("How many of the forest's trees are Apple Trees.")]
-    [SerializeField] private int appleTreeCount = 15;
-    [SerializeField] private int applesPerTree = 5;
+    [SerializeField] private int appleTreeCount = 57;
+    [Tooltip("Each Apple Tree gets a random number of apples between these (inclusive). 57 trees x 1-2 = about 86 apples, 15% more than before (75).")]
+    [SerializeField] private int applesPerTreeMin = 1;
+    [SerializeField] private int applesPerTreeMax = 2;
     [SerializeField] private int seed = 777;
+    [Tooltip("Foliage attachment points baked from the tree models (see AppleAnchorSet). Apples only grow where this says there are leaves.")]
+    [SerializeField] private AppleAnchorSet anchors;
 
     [Header("Growth / colour (UNDEFINED IN THE DESIGN: placeholder times)")]
     [Tooltip("Seconds for an apple to go from small and green to full size and red.")]
@@ -30,7 +34,7 @@ public class AppleTrees : NetworkBehaviour
     [Tooltip("After an apple falls, its branch stays empty this long, then grows a new green apple.")]
     [SerializeField] private float regrowDelaySeconds = 30f;
     [Tooltip("Size of a branch apple (diameter in metres) before it grows.")]
-    [SerializeField] private float appleDiameter = 0.5f;
+    [SerializeField] private float appleDiameter = 0.375f;   // was 0.5: exactly 25% smaller
 
     [Header("Fallen apples (server)")]
     [SerializeField] private GameObject fallenApplePrefab;
@@ -146,17 +150,18 @@ public class AppleTrees : NetworkBehaviour
         foreach (int tree in order)
         {
             if (chosen >= appleTreeCount) break;
-            if (!forest.TryGetTreeBounds(tree, out var center, out var size)) continue;
+            if (!forest.TryGetTreeMatrix(tree, out var matrix, out int variant)) continue;
+            if (anchors == null || anchors.Count(variant) < 8) continue;      // only trees that really have foliage to hang apples on
             chosen++;
-            for (int a = 0; a < applesPerTree; a++)
+            var set = anchors.variants[variant];
+            float skin = appleDiameter * GrowthScale(1f) * 0.5f * 0.55f;       // an apple sits half out of the leaves, so it can be seen
+            int count = rng.Next(Mathf.Max(1, applesPerTreeMin), Mathf.Max(applesPerTreeMin, applesPerTreeMax) + 1);
+            for (int a = 0; a < count; a++)
             {
-                // on the outer part of the foliage, at about the height of the lower-middle canopy
-                float angle = (float)(rng.NextDouble() * Mathf.PI * 2.0);
-                float radial = 0.15f + 0.15f * (float)rng.NextDouble();
-                // trees are 13-26 m tall and the foliage hides everything above ~40% of the height: the apples hang on the
-                // bare lower branches (22-40% of the height), where they can be seen from the ground
-                float height = center.y - size.y * 0.5f + size.y * (0.22f + 0.18f * (float)rng.NextDouble());
-                var pos = new Vector3(center.x + Mathf.Cos(angle) * size.x * radial, height, center.z + Mathf.Sin(angle) * size.z * radial);
+                // a random point on the foliage surface of this tree model, carried to this tree's position, size and lean
+                int pick = rng.Next(set.points.Length);
+                var normal = matrix.MultiplyVector(set.normals[pick]).normalized;
+                var pos = matrix.MultiplyPoint3x4(set.points[pick]) + normal * skin;
 
                 var go = new GameObject("Apple") { hideFlags = HideFlags.DontSave };
                 go.transform.SetParent(root, false);
@@ -255,20 +260,16 @@ public class AppleTrees : NetworkBehaviour
 
         double now = NetworkManager.ServerTime.Time;
         var candidates = new List<int>();
-        for (int i = 0; i < slots.Count; i++) if (now >= slots[i].epoch) candidates.Add(i);
+        // only FULLY RED apples may fall
+        for (int i = 0; i < slots.Count; i++) if (now >= slots[i].epoch && Ripeness(slots[i], now) >= 1f) candidates.Add(i);
         if (candidates.Count == 0) return false;
 
         int slot = candidates[Random.Range(0, candidates.Count)];
         var s = slots[slot];
-        float groundY = 0f;
-        foreach (var hit in Physics.RaycastAll(new Vector3(s.worldPosition.x, 60f, s.worldPosition.z), Vector3.down, 120f, ~0, QueryTriggerInteraction.Ignore))
-            if (hit.collider.gameObject.name == "Ground") { groundY = hit.point.y; break; }
-
-        const float restRadius = 0.17f;
-        var rest = new Vector3(s.worldPosition.x, groundY + restRadius, s.worldPosition.z);
-        var instance = Instantiate(fallenApplePrefab, rest, Quaternion.identity);
+        // it starts where it really hangs and falls with physics (FallenApple); no teleport to the ground
+        var instance = Instantiate(fallenApplePrefab, s.worldPosition, Quaternion.identity);
         var apple = instance.GetComponent<FallenApple>();
-        apple.ServerInit(slot, Ripeness(s, now), Mathf.Max(0f, s.worldPosition.y - rest.y));
+        apple.ServerInit(slot, Ripeness(s, now));
         instance.GetComponent<NetworkObject>().Spawn();
         fallen.Add(apple);
         return true;

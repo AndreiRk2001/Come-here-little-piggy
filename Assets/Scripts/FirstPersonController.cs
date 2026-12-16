@@ -75,6 +75,8 @@ public class FirstPersonController : NetworkBehaviour
     private bool CanControl => (character == null || character.HasChosen) && (health == null || health.IsAlive);
     private Health health;
 
+    public Transform BodyVisual => bodyVisual;
+
     /// <summary>Owner only: puts the player back on their designated spawn point (used by revive).</summary>
     public void RespawnAtSpawnPoint()
     {

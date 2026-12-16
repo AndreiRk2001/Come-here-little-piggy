@@ -125,7 +125,7 @@ MonoBehaviour:
     parts:
     - position: {x: 0, y: 0.1, z: 0}
       euler: {x: 0, y: 0, z: 0}
-      scale: {x: 3.2, y: 0.2, z: 3.2}
+      scale: {x: 3, y: 0.2, z: 3}
       material: 2
       solid: 1
   woodMaterial: {fileID: 2100000, guid: 9d66fa0d3ce3c77449076a4eabac77be, type: 2}

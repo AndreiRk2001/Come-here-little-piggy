@@ -74,12 +74,6 @@ public class PlayerInteractor : NetworkBehaviour
 
     public Key DestroyKey => destroyKey;
 
-    /// <summary>
-    /// True while this player is looking at one of their own fresh pieces (K would take it down) or is doing it. K is also
-    /// the Creative Mode key, so Creative Mode does not toggle while this is true.
-    /// </summary>
-    public bool ClaimsDestroyKey => IsSpawned && IsOwner && (activeKind == Kind.Destroy || CanDestroyTarget(lookPiece));
-
     /// <summary>Only a living Pig that has chosen its character can do any of this.</summary>
     private bool CanAct => character != null && character.HasChosen && (wolf == null || !wolf.enabled) && (health == null || health.IsAlive);
 

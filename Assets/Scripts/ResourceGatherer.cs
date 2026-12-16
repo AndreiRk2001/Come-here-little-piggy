@@ -173,9 +173,12 @@ public class ResourceGatherer : NetworkBehaviour
 
         if (gatheringId >= 0) DrawRing(cx, cy, Progress);   // only once E is held and gathering has started
 
-        // Tiny white 4 x 4 pixel dot, always visible during normal play.
-        GUI.color = Color.white;
-        GUI.DrawTexture(new Rect(cx - 2f, cy - 2f, 4f, 4f), Texture2D.whiteTexture);
+        // Tiny white 4 x 4 pixel dot, always visible during normal play. When the Wolf lands a hit it swells (4 -> 7 px)
+        // and turns blood red, then settles back.
+        float pulse = TryGetComponent(out WolfAttack wolfAttack) ? wolfAttack.HitPulse : 0f;
+        float dot = Mathf.Lerp(4f, 10f, pulse);   // the normal crosshair is the original 4 px dot; a hit swells it up to 10 px
+        GUI.color = Color.Lerp(Color.white, new Color(0.75f, 0.03f, 0.03f), pulse);
+        GUI.DrawTexture(new Rect(cx - dot * 0.5f, cy - dot * 0.5f, dot, dot), Texture2D.whiteTexture);
 
         if (targetId >= 0)
         {

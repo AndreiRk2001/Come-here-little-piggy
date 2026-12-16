@@ -87,6 +87,10 @@ public class BuildSystem : NetworkBehaviour
     // server state
     private float lastPlaceTime = -999f;
 
+    public Key MenuKey => menuKey;
+    public Key RotateKey => rotateKey;
+    public Key RotateBackKey => rotateBackKey;
+    public Key SnapToggleKey => snapToggleKey;
     public bool MenuOpen => menuOpen;
     public int SelectedItem => selected;
     public bool GhostValid => ghostValid;
@@ -475,6 +479,7 @@ public class BuildSystem : NetworkBehaviour
         {
             if (col.gameObject.name == "Ground") continue;                         // the terrain itself
             if (resourceField != null && resourceField.IsSmallPickup(col)) continue;   // twigs, pebbles, small hay never block building (a Foundation clears them)
+            if (IsInactivePlayer(col)) continue;                                       // a player who has not chosen a character yet (waiting on a spawn point) blocks nothing
             var piece = col.GetComponentInParent<BuildingPiece>();
             if (piece != null)
             {
@@ -491,9 +496,16 @@ public class BuildSystem : NetworkBehaviour
         var tallCenter = new Vector3(center.x, position.y + 2.25f, center.z);
         foreach (var col in Physics.OverlapBox(tallCenter, new Vector3(half.x, 2.25f, half.z), rotation, ~0, QueryTriggerInteraction.Ignore))
         {
-            if (col is CharacterController && col.bounds.max.y >= lowest && col.bounds.min.y <= highest) return PlaceResult.Obstructed;
+            if (col is CharacterController && !IsInactivePlayer(col) && col.bounds.max.y >= lowest && col.bounds.min.y <= highest) return PlaceResult.Obstructed;
         }
         return PlaceResult.Ok;
+    }
+
+    /// <summary>True for a player's body that is not in play yet: nobody is "spawned" there, so it must not block building.</summary>
+    private static bool IsInactivePlayer(Collider col)
+    {
+        var player = col.GetComponentInParent<PlayerCharacter>();
+        return player != null && !player.HasChosen;
     }
 
     /// <summary>True if a wall already stands at this height, in this place, running the same way.</summary>

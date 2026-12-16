@@ -32,21 +32,54 @@ public class WolfAttack : NetworkBehaviour
     [SerializeField] private float pieceRollDegrees = -38f;
     [Header("Claw visual (the reference image, drawn where the boxes are)")]
     [SerializeField] private Texture2D clawTexture;
-    [SerializeField] private Vector2 clawVisualSize = new Vector2(3.3f, 3.3f);
-    [Tooltip("Distance from the Wolf's centre line to the middle of the middle box.")]
-    [SerializeField] private float slashForward = 1.7f;
+    [Tooltip("Scales the three hit boxes (width, length, spacing) so the area that hits matches the claw picture. 1 = the original size.")]
+    [SerializeField] private float hitboxScale = 0.75f;
+    [Tooltip("Size of the claw-mark picture (50% of the old 3.3 x 3.3). The hit boxes follow it through hitboxScale.")]
+    [SerializeField] private Vector2 clawVisualSize = new Vector2(1.65f, 1.65f);
+    [Tooltip("Where the MIDDLE claw mark sits in the picture (0..1 from the bottom-left). The picture is shifted so this point lands exactly on the crosshair.")]
+    [SerializeField] private Vector2 clawPivot = new Vector2(0.474f, 0.582f);   // the point of the picture that lands exactly on the crosshair; calibrated from the player's two red-dot screenshots (about 550 px per unit in x and 600 px per unit in y on a 500 px high window)
+    [Tooltip("Distance from the Wolf's EYE to the middle of the claws, along the look direction (up, down or ahead). If something solid is closer, the claws land on it.")]
+    [SerializeField] private float slashForward = 2f;   // 2 m (two default cubes), a sphere around the eye
+    [Tooltip("When the claws land on a surface they stop this far in front of it.")]
+    [SerializeField] private float slashSurfaceOffset = 0.08f;
     [Tooltip("Height of the slash's middle above the Wolf's feet.")]
     [SerializeField] private float slashHeightAboveFeet = 1.1f;
     [Tooltip("Time the claw marks take to be drawn from left to right.")]
     [SerializeField] private float clawRevealSeconds = 0.15f;
     [Tooltip("How long the finished claw marks stay before disappearing.")]
     [SerializeField] private float clawHoldSeconds = 0.1f;
+    [Tooltip("Playback speed of the slash animation: 1 = original, 1.15 = 15% faster. The animation itself is unchanged.")]
+    [SerializeField] private float slashSpeedMultiplier = 1.4375f;   // 1.15 x 1.25: another 25% faster than before
+
+    [Header("Feel (never moves the Wolf)")]
+    [Tooltip("A brief widening of the field of view at the start of the swing, in degrees (0 = off). Camera only, no effect on movement.")]
+    [SerializeField] private float swingFovKick = 4f;
+    [SerializeField] private float swingFovSeconds = 0.12f;
+    [Tooltip("CLOSE ZONE: any Pig whose body is within this distance of the Wolf (and roughly in front) is hit, even if the claw boxes just miss it.")]
+    [SerializeField] private float proximityRadius = 1.2f;
+    [Tooltip("The close zone only counts targets within this angle of where you look (degrees, each side).")]
+    [SerializeField] private float proximityHalfAngle = 80f;
+    [Tooltip("On a hit the crosshair swells and turns blood red, then settles back over this many seconds.")]
+    [SerializeField] private float hitMarkSeconds = 0.2f;
+    [Tooltip("On a hit the camera look freezes for this long (a tiny hit-stop). Movement is never affected.")]
+    [SerializeField] private float hitStopSeconds = 0.04f;
+    [SerializeField] private float shakeMagnitude = 0.05f;
+    [SerializeField] private float shakeSeconds = 0.12f;
+
+    [Header("Reach")]
+    [Tooltip("Nothing farther than this from the Wolf's chest can be hit by the claws, whatever the boxes touch.")]
+    [SerializeField] private float maxAttackRange = 3.2f;
+    [Tooltip("The largest look-up / look-down angle the server accepts from a client.")]
+    [SerializeField] private float maxPitchDegrees = 85f;
+    [Tooltip("The attack is aimed from where the owner's own screen says the eye is (so it matches the cursor even while sprinting). The server accepts that only if it is within this many metres of where the server sees the Wolf; otherwise it uses its own position.")]
+    [SerializeField] private float maxOriginError = 3f;
 
     private WolfController wolf;
     private Health ownHealth;
     private PlayerCharacter character;
     private CharacterController controller;
     private Material slashMaterial;
+    private ResourceField resourceField;
 
     private float nextLocalAttackTime;      // owner-side cooldown
     private float lastServerAttackTime = -999f; // server-side cooldown for this Wolf
@@ -79,14 +112,35 @@ public class WolfAttack : NetworkBehaviour
         if (mouse.leftButton.wasPressedThisFrame && Time.time >= nextLocalAttackTime)
         {
             nextLocalAttackTime = Time.time + cooldown;
-            AttackRpc();
+            wolf.PunchFov(swingFovKick, swingFovSeconds);      // a quick camera "kick" into the swing; the Wolf itself is never pushed or slowed
+
+            // The attack is aimed EXACTLY where this screen's cursor is: this player's own eye and look direction at the moment
+            // of the click. The server only checks that they are plausible. So moving (even sprinting backwards) changes nothing.
+            Vector3 eye = wolf.EyePosition, direction = wolf.LookDirection;
+            ComputeSlash(eye, direction, out Vector3 center, out Quaternion rotation, out bool onSurface);
+            ShowSlash(center, rotation, onSurface);            // shown at once on this screen; the server only tells the OTHER players
+            AttackRpc(eye, direction);
         }
+    }
+
+    // ------------------------------------------------------------------ owner: hit feedback
+
+    private float hitMarkUntil;
+
+    /// <summary>0..1: 1 right after a hit, falling to 0. The crosshair uses it to swell and turn blood red.</summary>
+    public float HitPulse => Time.time < hitMarkUntil ? Mathf.Clamp01((hitMarkUntil - Time.time) / Mathf.Max(0.01f, hitMarkSeconds)) : 0f;
+
+    [Rpc(SendTo.Owner)]
+    private void HitConfirmRpc()
+    {
+        hitMarkUntil = Time.time + hitMarkSeconds;
+        if (wolf != null) { wolf.FreezeLook(hitStopSeconds); wolf.Shake(shakeMagnitude, shakeSeconds); }
     }
 
     // ------------------------------------------------------------------ server
 
     [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
-    private void AttackRpc()
+    private void AttackRpc(Vector3 eye, Vector3 direction)
     {
         // Authority: a client can only ask. Anyone who is not the active Wolf, or who is still on cooldown, is ignored.
         if (!wolf.enabled) return;
@@ -94,45 +148,94 @@ public class WolfAttack : NetworkBehaviour
         if (Time.time - lastServerAttackTime < cooldown - 0.1f) return; // small tolerance for network jitter
         lastServerAttackTime = Time.time;
 
-        GetSlashBox(out Vector3 center, out Quaternion rotation);
+        // Validate what the owner's screen says: a real direction, a camera-possible pitch, an eye near where the server sees the Wolf.
+        Vector3 serverEye = AttackOrigin();
+        if (!IsFinite(direction) || direction.sqrMagnitude < 0.25f) direction = transform.forward;
+        direction.Normalize();
+        float pitch = Mathf.Asin(Mathf.Clamp(direction.y, -1f, 1f)) * Mathf.Rad2Deg;
+        if (Mathf.Abs(pitch) > maxPitchDegrees)
+        {
+            pitch = Mathf.Sign(pitch) * maxPitchDegrees;
+            Vector3 flat = new Vector3(direction.x, 0f, direction.z); if (flat.sqrMagnitude < 1e-6f) flat = transform.forward;
+            direction = (Quaternion.LookRotation(flat.normalized, Vector3.up) * Quaternion.Euler(-pitch, 0f, 0f)) * Vector3.forward;
+        }
+        if (!IsFinite(eye) || (eye - serverEye).magnitude > maxOriginError) eye = serverEye;   // implausible: use the server's own idea of the eye
+
+        ComputeSlash(eye, direction, out Vector3 center, out Quaternion rotation, out bool onSurface);
+        Vector3 origin = eye;
+        Vector3 lookDirection = direction;
+
+        // The building piece that can be hit is the one UNDER THE CURSOR (the first solid thing on the look line), never
+        // just any piece the boxes happen to touch: so a roof above the wall you are looking at is not hit by mistake.
+        BuildingPiece aimedPiece = null;
+        var aimed = FirstSolidCollider(origin, rotation * Vector3.forward, maxAttackRange);
+        if (aimed != null) aimedPiece = aimed.GetComponentInParent<BuildingPiece>();
 
         Physics.SyncTransforms(); // make sure remote players' colliders are where their transforms are
 
         // All three boxes are tested in this one call, and share ONE "already hit" set: a player touched by
         // two or three of the boxes is still damaged exactly once for this attack.
         var alreadyHit = new HashSet<Health>();
+        bool hitSomething = false;
+
+        // One place decides whether a player can be hit and applies the damage, so the claw boxes and the close zone share
+        // the same rules and the same "already hit" set.
+        bool TryDamagePlayer(Health target, Collider col)
+        {
+            if (target == null || target == ownHealth || alreadyHit.Contains(target)) return false;
+            if (!target.IsAlive) return false;                                  // a dead Pig is not a target: no damage, no hit marker
+            if (target.TryGetComponent(out PlayerCharacter targetCharacter) && !targetCharacter.HasChosen) return false;   // not in the game yet
+            if (!Reachable(col, origin, target.gameObject)) return false;       // too far, or behind a tree / wall
+            alreadyHit.Add(target);
+            int dealt = target.TakeDamage(damage, DeathCause.Wolf);
+            // The Wolf ate a Pig: that (and only that) restores one Hunger segment.
+            if (dealt > 0 && !target.IsAlive && TryGetComponent(out Hunger ownHunger)) ownHunger.ServerFeedWolf();
+            return dealt > 0;
+        }
+
         // Buildings: the three boxes together may damage at most ONE building piece (the closest one they touch).
         BuildingPiece closestPiece = null;
         float closestPieceDistance = float.MaxValue;
         for (int i = 0; i < 3; i++)
         {
             GetPiece(i, center, rotation, out Vector3 piecePos, out Quaternion pieceRot);
-            var colliders = Physics.OverlapBox(piecePos, pieceSize * 0.5f, pieceRot, ~0, QueryTriggerInteraction.Ignore);
+            var colliders = Physics.OverlapBox(piecePos, HitboxSize * 0.5f, pieceRot, ~0, QueryTriggerInteraction.Ignore);
             foreach (var col in colliders)
             {
                 var building = col.GetComponentInParent<BuildingPiece>();
                 if (building != null)
                 {
-                    float distance = Vector3.Distance(col.ClosestPoint(transform.position), transform.position);
+                    if (building != aimedPiece) continue;                            // not the piece under the cursor
+                    if (!Reachable(col, origin, building.gameObject)) continue;      // too far, or something solid in between
+                    float distance = Vector3.Distance(col.ClosestPoint(origin), origin);
                     if (distance < closestPieceDistance) { closestPieceDistance = distance; closestPiece = building; }
                     continue;
                 }
 
-                var target = col.GetComponentInParent<Health>();
-                if (target == null || target == ownHealth) continue;                 // not a player / the Wolf itself
-                if (!alreadyHit.Add(target)) continue;                               // already damaged by this attack
-                if (target.TryGetComponent(out PlayerCharacter targetCharacter) && !targetCharacter.HasChosen) continue; // not in the game yet
-                bool wasAlive = target.IsAlive;
-                target.TakeDamage(damage, DeathCause.Wolf);
-                // The Wolf ate a Pig: that (and only that) restores one Hunger segment.
-                if (wasAlive && !target.IsAlive && TryGetComponent(out Hunger ownHunger)) ownHunger.ServerFeedWolf();
+                if (TryDamagePlayer(col.GetComponentInParent<Health>(), col)) hitSomething = true;
             }
         }
 
-        if (closestPiece != null) closestPiece.ServerDamage(damage);   // the same damage as against a Pig
+        // CLOSE ZONE: a Pig right next to the Wolf, in front of it, is hit even if the claw boxes miss it (it is easy to miss
+        // something at your feet when the claws are placed along the look line from the eye).
+        Vector3 body = transform.position + controller.center + (origin - serverEye);   // the same shift as the eye, so the zone matches what the owner sees
+        foreach (var col in Physics.OverlapSphere(body, proximityRadius + controller.radius + 1f, ~0, QueryTriggerInteraction.Ignore))
+        {
+            var target = col.GetComponentInParent<Health>();
+            if (target == null || target == ownHealth) continue;
+            Vector3 nearest = col.ClosestPoint(body);
+            if (Vector3.Distance(nearest, body) > proximityRadius) continue;
+            if (Vector3.Angle(lookDirection, nearest - origin) > proximityHalfAngle) continue;
+            if (TryDamagePlayer(target, col)) hitSomething = true;
+        }
 
-        ShowSlashRpc(center, rotation);
+        if (closestPiece != null && closestPiece.ServerDamage(damage) > 0) hitSomething = true;   // the same damage as against a Pig
+
+        ShowSlashRpc(center, rotation, onSurface);   // every player EXCEPT the owner (who already saw it instantly)
+        if (hitSomething) HitConfirmRpc();           // only the Wolf's owner sees the hit feedback
     }
+
+    private static bool IsFinite(Vector3 v) => !(float.IsNaN(v.x) || float.IsNaN(v.y) || float.IsNaN(v.z) || float.IsInfinity(v.x) || float.IsInfinity(v.y) || float.IsInfinity(v.z));
 
     // ------------------------------------------------------------------ read-only info for the F3 debug view
     // The debug view draws the boxes with the SAME functions the real attack uses (GetSlashBox / GetPiece / pieceSize);
@@ -140,17 +243,24 @@ public class WolfAttack : NetworkBehaviour
 
     public int Damage => damage;
     public float Cooldown => cooldown;
-    public Vector3 HitboxSize => pieceSize;
-    public float PieceSpacing => pieceSpacing;
-    public float PieceStagger => pieceStaggerY;
+    // The three boxes are scaled (width, length and the spacing between them) by hitboxScale so the area that hits matches
+    // the claw picture; the depth towards the target is not scaled.
+    public Vector3 HitboxSize => new Vector3(pieceSize.x * hitboxScale, pieceSize.y * hitboxScale, pieceSize.z);
+    public float PieceSpacing => pieceSpacing * hitboxScale;
+    public float PieceStagger => pieceStaggerY * hitboxScale;
     public float PieceRoll => pieceRollDegrees;
     public float SlashForward => slashForward;
     public float SlashHeight => slashHeightAboveFeet;
 
-    /// <summary>The three boxes as they would be if the Wolf attacked right now.</summary>
+    public float MaxAttackRange => maxAttackRange;
+    public float ProximityRadius => proximityRadius;
+
+    /// <summary>The three boxes as they would be if the Wolf attacked right now (the owner's own look pitch; others: level).</summary>
     public void GetCurrentBoxes(Vector3[] centers, Quaternion[] rotations)
     {
-        GetSlashBox(out Vector3 center, out Quaternion rotation);
+        Vector3 eye = AttackOrigin();
+        Vector3 direction = IsOwner && wolf != null ? wolf.LookDirection : transform.forward;
+        ComputeSlash(eye, direction, out Vector3 center, out Quaternion rotation, out _);
         for (int i = 0; i < 3; i++) GetPiece(i, center, rotation, out centers[i], out rotations[i]);
     }
 
@@ -164,12 +274,68 @@ public class WolfAttack : NetworkBehaviour
     private Vector3 lastAttackCenter;
     private Quaternion lastAttackRotation = Quaternion.identity;
 
-    private void GetSlashBox(out Vector3 center, out Quaternion rotation)
+    /// <summary>The point the claws swing from: the Wolf's eye, so the slash appears where the player is looking.</summary>
+    private Vector3 AttackOrigin() => wolf != null ? wolf.EyePosition : transform.position + Vector3.up * slashHeightAboveFeet;
+
+    /// <summary>
+    /// The slash: a sphere of radius slashForward around the Wolf's eye. The claws are placed at that distance along the look
+    /// direction, so they are the same distance away looking up, down or ahead. If something solid (a tree, a building piece,
+    /// the ground, a Pig) is closer along that line, the claws land ON it instead of in the air in front of it.
+    /// </summary>
+    private void ComputeSlash(Vector3 origin, Vector3 direction, out Vector3 center, out Quaternion rotation, out bool onSurface)
     {
-        float feetY = transform.position.y + controller.center.y - controller.height * 0.5f;
-        rotation = Quaternion.Euler(0f, transform.eulerAngles.y, 0f); // yaw only: the slash stays level
-        center = transform.position + rotation * Vector3.forward * slashForward;
-        center.y = feetY + slashHeightAboveFeet;
+        rotation = Quaternion.LookRotation(direction, Vector3.up);
+        float distance = slashForward;
+        onSurface = FirstSolidAlong(origin, direction, slashForward, out float hitDistance);
+        if (onSurface) distance = Mathf.Max(0.05f, hitDistance - slashSurfaceOffset);   // stop just before the surface, so the mark does not flicker inside it
+        center = origin + direction * distance;
+    }
+
+    /// <summary>The nearest solid thing along a line (the Wolf itself and small pickups never count).</summary>
+    private bool FirstSolidAlong(Vector3 origin, Vector3 direction, float maxDistance, out float distance)
+    {
+        var collider = FirstSolidCollider(origin, direction, maxDistance, out distance);
+        return collider != null;
+    }
+
+    private Collider FirstSolidCollider(Vector3 origin, Vector3 direction, float maxDistance) => FirstSolidCollider(origin, direction, maxDistance, out _);
+
+    private Collider FirstSolidCollider(Vector3 origin, Vector3 direction, float maxDistance, out float distance)
+    {
+        distance = float.MaxValue; Collider nearest = null;
+        if (resourceField == null) resourceField = FindAnyObjectByType<ResourceField>();
+        foreach (var hit in Physics.RaycastAll(origin, direction, maxDistance, ~0, QueryTriggerInteraction.Ignore))
+        {
+            var c = hit.collider;
+            if (c.transform.IsChildOf(transform)) continue;
+            if (resourceField != null && resourceField.IsSmallPickup(c)) continue;
+            if (hit.distance < distance) { distance = hit.distance; nearest = c; }
+        }
+        return nearest;
+    }
+
+    /// <summary>
+    /// Is this collider a valid hit? It must be within maxAttackRange of the Wolf, and no other solid thing (tree, another
+    /// piece, a wall) may lie on the straight line from the Wolf to it. Ground and small pickups never block.
+    /// </summary>
+    private bool Reachable(Collider target, Vector3 origin, GameObject targetRoot)
+    {
+        Vector3 point = target.ClosestPoint(origin);
+        Vector3 to = point - origin;
+        float distance = to.magnitude;
+        if (distance > maxAttackRange) return false;
+        if (distance < 0.05f) return true;
+
+        if (resourceField == null) resourceField = FindAnyObjectByType<ResourceField>();
+        foreach (var hit in Physics.RaycastAll(origin, to / distance, distance + 0.02f, ~0, QueryTriggerInteraction.Ignore))
+        {
+            var c = hit.collider;
+            if (c == target || c.transform.IsChildOf(targetRoot.transform) || c.transform.IsChildOf(transform)) continue;   // the target itself / the Wolf
+            if (c.gameObject.name == "Ground") continue;
+            if (resourceField != null && resourceField.IsSmallPickup(c)) continue;
+            return false;   // something solid is in the way
+        }
+        return true;
     }
 
     /// <summary>
@@ -179,15 +345,17 @@ public class WolfAttack : NetworkBehaviour
     private void GetPiece(int index, Vector3 center, Quaternion rotation, out Vector3 position, out Quaternion pieceRotation)
     {
         float side = index - 1; // -1, 0, +1
-        var local = new Vector3(side * pieceSpacing, -side * pieceStaggerY, 0f);
+        var local = new Vector3(side * PieceSpacing, -side * PieceStagger, 0f);
         position = center + rotation * local;
         pieceRotation = rotation * Quaternion.Euler(0f, 0f, pieceRollDegrees);
     }
 
     // ------------------------------------------------------------------ visual (every peer)
 
-    [Rpc(SendTo.Everyone)]
-    private void ShowSlashRpc(Vector3 center, Quaternion rotation)
+    [Rpc(SendTo.NotOwner)]
+    private void ShowSlashRpc(Vector3 center, Quaternion rotation, bool onSurface) => ShowSlash(center, rotation, onSurface);
+
+    private void ShowSlash(Vector3 center, Quaternion rotation, bool onSurface)
     {
         // Remember where this attack's boxes were (for the F3 debug view); same values on every peer.
         lastAttackCenter = center; lastAttackRotation = rotation; LastAttackTime = Time.time;
@@ -216,7 +384,9 @@ public class WolfAttack : NetworkBehaviour
         // One quad showing the reference image, centred on the slash. It is visual only; the damage comes from
         // the three claw boxes tested on the server.
         var mark = new GameObject("WolfClawMark");
-        mark.transform.SetPositionAndRotation(center, rotation);
+        // shifted so the middle claw mark (not the picture's corner-to-corner centre) is exactly on the aimed point
+        Vector3 pivotShift = rotation * new Vector3(-(clawPivot.x - 0.5f) * clawVisualSize.x, -(clawPivot.y - 0.5f) * clawVisualSize.y, 0f);
+        mark.transform.SetPositionAndRotation(center + pivotShift, rotation);
         mark.transform.localScale = new Vector3(clawVisualSize.x, clawVisualSize.y, 1f);
         mark.AddComponent<MeshFilter>();
         var renderer = mark.AddComponent<MeshRenderer>();
@@ -224,6 +394,11 @@ public class WolfAttack : NetworkBehaviour
         renderer.receiveShadows = false;
         if (slashMaterial != null) renderer.sharedMaterial = slashMaterial;
         // Drawn from the Wolf's left to its right, then removed shortly after it is complete.
-        mark.AddComponent<ClawMarkReveal>().Begin(clawRevealSeconds, clawHoldSeconds);
+        // slashSpeedMultiplier 1.15 = the same animation, 15% faster (both its drawing time and its hold time shrink by that factor)
+        float speed = Mathf.Max(0.1f, slashSpeedMultiplier);
+        mark.AddComponent<ClawMarkReveal>().Begin(clawRevealSeconds / speed, clawHoldSeconds / speed);
+        // In the air the picture travels WITH the Wolf (so walking forward or back does not leave it behind or double the
+        // range); when the claws landed on something it stays on that surface.
+        if (!onSurface) mark.transform.SetParent(transform, true);
     }
 }
