@@ -80,9 +80,13 @@ public class DeathSystem : NetworkBehaviour
 
     // ------------------------------------------------------------------ UI (dead player only)
 
+    private MatchState match;
+
     private void OnGUI()
     {
         if (!IsOwner || !IsDead) return;
+        if (match == null) match = FindAnyObjectByType<MatchState>();
+        if (match != null && match.IsOver) return;    // the result screen takes over (and nobody can revive after the end)
 
         GUI.depth = -100;
         float scale = Mathf.Clamp(Screen.height / 1080f, 1f, 2f);

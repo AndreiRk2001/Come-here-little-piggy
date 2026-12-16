@@ -23,22 +23,23 @@ public class ForestFog : MonoBehaviour
     [SerializeField] private Shader fogShader;
 
     [Header("Shape")]
-    [Tooltip("Thickness of the band in metres, centred on the border (2 = about two default cubes).")]
-    [SerializeField] private float thickness = 2f;
+    [Tooltip("Width of the band in metres, centred on the border. The walls of the band are soft, so it LOOKS about 2/3 of this (3 = about two default cubes of visible fog).")]
+    [SerializeField] private float thickness = 3f;
+    [Tooltip("How soft the band's walls are: 0.05 = hard, 1 = the whole width fades (no visible edge).")]
+    [SerializeField, Range(0.05f, 1f)] private float softEdge = 0.6f;
     [Tooltip("Height of the fog in metres.")]
     [SerializeField] private float height = 9f;
     [Tooltip("The fog is at full density up to this fraction of its height, then thins out to nothing at the top.")]
     [SerializeField, Range(0f, 1f)] private float solidFraction = 0.5f;
-    [SerializeField, Range(48, 256)] private int segments = 160;
 
     [Header("Look")]
-    [Tooltip("How thick the fog is per metre travelled through it. 1.1 -> 2 m straight through is ~89% opaque. Higher = denser.")]
-    [SerializeField, Range(0.1f, 4f)] private float density = 1.1f;
+    [Tooltip("How thick the fog is per metre travelled through it (at the middle of the band). Higher = denser.")]
+    [SerializeField, Range(0.1f, 4f)] private float density = 0.7f;
     [Tooltip("Overall opacity multiplier in daylight (1 = as dense as the density says).")]
     [SerializeField, Range(0.05f, 1f)] private float opacity = 1f;
     [SerializeField] private Color dayColor = new Color(0.82f, 0.87f, 0.92f);
     [Tooltip("How much the thickness varies with soft wisps (0 = perfectly even).")]
-    [SerializeField, Range(0f, 1f)] private float wispiness = 0.3f;
+    [SerializeField, Range(0f, 1f)] private float wispiness = 0.5f;
     [SerializeField] private float wispScale = 0.07f;
     [SerializeField] private float driftSpeed = 0.015f;
     [Tooltip("The fog fades out as the light drops: fully visible above 'visibleAbove', gone below 'goneBelow'.")]
@@ -76,7 +77,7 @@ public class ForestFog : MonoBehaviour
         noise = MakeNoiseTexture();
         band = new GameObject("ForestFogBand") { hideFlags = HideFlags.DontSave };
         band.transform.SetParent(transform, false);
-        band.AddComponent<MeshFilter>().sharedMesh = MakeSkin(inner, outer, zone.Center);
+        band.AddComponent<MeshFilter>().sharedMesh = MakeScreenQuad();     // no fog geometry: one quad that covers the screen
         meshRenderer = band.AddComponent<MeshRenderer>();
         meshRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         meshRenderer.receiveShadows = false;
@@ -84,6 +85,7 @@ public class ForestFog : MonoBehaviour
         material = new Material(shader) { hideFlags = HideFlags.DontSave };
         material.SetTexture("_NoiseTex", noise);
         material.SetFloat("_Density", density);
+        material.SetFloat("_Edge", softEdge);
         material.SetFloat("_NoiseAmount", wispiness);
         material.SetFloat("_NoiseScale", wispScale);
         material.SetFloat("_NoiseSpeed", driftSpeed);
@@ -118,30 +120,13 @@ public class ForestFog : MonoBehaviour
         if (meshRenderer.enabled != visible) meshRenderer.enabled = visible;   // nothing is drawn at night
     }
 
-    /// <summary>The skin of the band: an outer and an inner open cylinder. Only positions matter; the shader does the rest.</summary>
-    private Mesh MakeSkin(float inner, float outer, Vector2 center)
+    /// <summary>A quad that covers the whole screen (the shader places it in clip space). Huge bounds so it is never culled.</summary>
+    private Mesh MakeScreenQuad()
     {
-        var verts = new List<Vector3>(); var tris = new List<int>();
-        void Ring(float radius)
-        {
-            int start = verts.Count;
-            for (int s = 0; s <= segments; s++)
-            {
-                float a = s / (float)segments * Mathf.PI * 2f;
-                var p = new Vector3(center.x + Mathf.Cos(a) * radius, 0f, center.y + Mathf.Sin(a) * radius);
-                verts.Add(p); verts.Add(p + Vector3.up * height);
-            }
-            for (int s = 0; s < segments; s++)
-            {
-                int i = start + s * 2;
-                tris.Add(i); tris.Add(i + 1); tris.Add(i + 2);
-                tris.Add(i + 1); tris.Add(i + 3); tris.Add(i + 2);
-            }
-        }
-        Ring(outer); Ring(inner);
-        var mesh = new Mesh { name = "ForestFogSkin", hideFlags = HideFlags.DontSave };
-        mesh.SetVertices(verts); mesh.SetTriangles(tris, 0);
-        mesh.bounds = new Bounds(new Vector3(center.x, height * 0.5f, center.y), new Vector3(outer * 2f + 6f, height + 2f, outer * 2f + 6f));
+        var mesh = new Mesh { name = "ForestFogScreenQuad", hideFlags = HideFlags.DontSave };
+        mesh.SetVertices(new[] { new Vector3(-1f, -1f, 0f), new Vector3(1f, -1f, 0f), new Vector3(-1f, 1f, 0f), new Vector3(1f, 1f, 0f) });
+        mesh.SetTriangles(new[] { 0, 2, 1, 2, 3, 1 }, 0);
+        mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 100000f);
         return mesh;
     }
 

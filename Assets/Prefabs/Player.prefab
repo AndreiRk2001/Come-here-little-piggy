@@ -649,7 +649,9 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::Hunger
   ShowTopMostFoldoutHeaderGroup: 1
   pigMaxHunger: 100
-  pigDepletionPerSecond: 0
+  pigDepletionPerSecond: 0.13333334
+  appleFillPercent: 25
+  starvationDamagePerSecond: 3.3333333
 --- !u!114 &8288324879444651011
 MonoBehaviour:
   m_ObjectHideFlags: 0

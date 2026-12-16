@@ -17,8 +17,12 @@ public class Hunger : NetworkBehaviour
 
     [Header("Pig (continuous)")]
     [SerializeField] private float pigMaxHunger = 100f;
-    [Tooltip("UNDEFINED IN THE DESIGN. Hunger lost per second by a Pig. 0 = Pigs never get hungry. Set this once the rate is decided.")]
-    [SerializeField] private float pigDepletionPerSecond = 0f;
+    [Tooltip("Hunger lost per second by a Pig. 100 / 750 s: a full bar is empty halfway through the second day (300 s day + 300 s night + 150 s). 0 = Pigs never get hungry.")]
+    [SerializeField] private float pigDepletionPerSecond = 100f / 750f;
+    [Tooltip("How much of the bar one apple fills (percent of the maximum).")]
+    [SerializeField, Range(0f, 100f)] private float appleFillPercent = 25f;
+    [Tooltip("With the bar empty a Pig loses this much health per second (100 HP in 30 s by default).")]
+    [SerializeField] private float starvationDamagePerSecond = 100f / 30f;
 
     private readonly NetworkVariable<int> wolfSegments = new NetworkVariable<int>(WolfSegments);
     private readonly NetworkVariable<float> pigHunger = new NetworkVariable<float>(100f);
@@ -53,11 +57,28 @@ public class Hunger : NetworkBehaviour
     private void Update()
     {
         if (!IsServer || !IsSpawned) return;
-        if (IsWolf || !InPlay || pigDepletionPerSecond <= 0f) return;
+        if (IsWolf || !InPlay) return;
 
-        float next = Mathf.Max(0f, pigHunger.Value - pigDepletionPerSecond * Time.deltaTime);
-        pigHunger.Value = next;
-        if (next <= 0f) health.ServerKill(DeathCause.Hunger);
+        if (pigHunger.Value > 0f && pigDepletionPerSecond > 0f)
+            pigHunger.Value = Mathf.Max(0f, pigHunger.Value - pigDepletionPerSecond * Time.deltaTime);
+
+        // An empty stomach is not instant death: health drains steadily until the Pig eats (or dies of hunger).
+        if (pigHunger.Value <= 0f && starvationDamagePerSecond > 0f)
+        {
+            starveCarry += starvationDamagePerSecond * Time.deltaTime;
+            int whole = Mathf.FloorToInt(starveCarry);
+            if (whole > 0) { starveCarry -= whole; health.TakeDamage(whole, DeathCause.Hunger); }
+        }
+        else starveCarry = 0f;
+    }
+
+    private float starveCarry;
+
+    /// <summary>A Pig ate an apple: the bar fills by appleFillPercent (never above the maximum). Health stops draining at once.</summary>
+    public void ServerFeedPig()
+    {
+        if (!IsServer || IsWolf) return;
+        pigHunger.Value = Mathf.Min(pigMaxHunger, pigHunger.Value + pigMaxHunger * appleFillPercent * 0.01f);
     }
 
     // ------------------------------------------------------------------ server API

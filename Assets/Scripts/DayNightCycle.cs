@@ -58,6 +58,8 @@ public class DayNightCycle : NetworkBehaviour
     [SerializeField] private Light sun;
     [Tooltip("Length of the dusk/dawn blend, centred on each phase change.")]
     [SerializeField] private float transitionSeconds = 30f;
+    [Tooltip("The light starts to fade this many seconds before the night begins (matches the heartbeat).")]
+    [SerializeField] private float duskSeconds = 30f;
     [Tooltip("After a skip the light slides to the new value in about this long (0 = instantly).")]
     [SerializeField] private float lightingCatchUpSeconds = 1.5f;
     [SerializeField] private Color nightSunColor = new Color(0.35f, 0.45f, 0.85f);
@@ -197,6 +199,25 @@ public class DayNightCycle : NetworkBehaviour
     private void SkipRpc(bool skipDay, int expectedIndex, RpcParams rpcParams = default)
         => ServerHandleSkip(rpcParams.Receive.SenderClientId, skipDay, expectedIndex);
 
+    /// <summary>Creative Mode testing tool: jumps the running DAY to its last 30 seconds (dusk and the heartbeat start).</summary>
+    public void RequestLastSeconds()
+    {
+        if (!IsReady) return;
+        LastSecondsRpc(state.Value.index);
+    }
+
+    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
+    private void LastSecondsRpc(int expectedIndex, RpcParams rpcParams = default)
+    {
+        if (!IsServer || !IsReady || !SenderIsCreative(rpcParams.Receive.SenderClientId)) return;
+        var s = state.Value;
+        if (s.index != expectedIndex || s.phase != (byte)CyclePhase.Day) return;
+        const float last = 30f;
+        if (s.startTime + s.duration - NetworkManager.ServerTime.Time <= last) return;   // already there
+        s.startTime = NetworkManager.ServerTime.Time - (s.duration - last);
+        state.Value = s;
+    }
+
     /// <summary>Server only. Returns true if the phase was changed.</summary>
     public bool ServerHandleSkip(ulong senderClientId, bool skipDay, int expectedIndex)
     {
@@ -311,9 +332,11 @@ public class DayNightCycle : NetworkBehaviour
         float elapsed = Mathf.Max(0f, (float)(now - s.startTime));
         float remaining = Mathf.Max(0f, s.duration - elapsed);
         float t = Mathf.Max(0.01f, transitionSeconds), half = t * 0.5f;
+        // DUSK: the light fades during the LAST duskSeconds of the day and is fully dark exactly when the night begins.
+        // DAWN: the blend is still centred on the start of the day (half before, half after).
         if (s.phase == (byte)CyclePhase.Day)
-            return Mathf.Min(Smooth((elapsed + half) / t), Smooth((remaining + half) / t));
-        return Mathf.Max(Smooth((half - remaining) / t), Smooth((half - elapsed) / t));
+            return Mathf.Min(Smooth((elapsed + half) / t), Smooth(remaining / Mathf.Max(0.01f, duskSeconds)));
+        return Smooth((half - remaining) / t);
     }
 
     private void UpdateLighting()
@@ -372,6 +395,7 @@ public class DayNightCycle : NetworkBehaviour
             float w = 150f * scale, h = 34f * scale, x = 12f * scale, top = 78f * scale;
             if (GUI.Button(new Rect(x, top, w, h), "SKIP DAY")) RequestSkip(true);
             if (GUI.Button(new Rect(x, top + h + 6f * scale, w, h), "SKIP NIGHT")) RequestSkip(false);
+            if (day && GUI.Button(new Rect(x, top + 2f * (h + 6f * scale), w, h), "LAST 30 s")) RequestLastSeconds();
         }
     }
 

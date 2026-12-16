@@ -9,6 +9,7 @@ using UnityEngine;
 /// does not block others with an invisible standing wall.
 /// </summary>
 [RequireComponent(typeof(Health))]
+[DefaultExecutionOrder(-100)]   // runs before the movement controllers, so a body is solid again before its owner moves it
 public class DeathTopple : MonoBehaviour
 {
     [Tooltip("Time the body takes to tip over.")]
@@ -40,6 +41,15 @@ public class DeathTopple : MonoBehaviour
         return null;
     }
 
+    private void Update()
+    {
+        // A player's body is only solid while that player is IN PLAY. One that has not chosen a character yet (waiting on its
+        // spawn pad) or that is dead is a ghost: others walk through it and it blocks nothing.
+        if (controller == null || character == null || !health.IsSpawned) return;
+        bool inPlay = character.HasChosen && health.IsAlive;
+        if (controller.enabled != inPlay) controller.enabled = inPlay;
+    }
+
     private void LateUpdate()
     {
         bool dead = health.IsSpawned && character != null && character.HasChosen && !health.IsAlive;
@@ -52,7 +62,6 @@ public class DeathTopple : MonoBehaviour
             baseLocalPosition = body.localPosition; baseLocalRotation = body.localRotation;
             // a body that was ALREADY dead the first time we see this player (joined late) is simply lying there
             toppleStart = sawAlive ? Time.time : -999f;
-            if (controller != null) controller.enabled = false;      // a lying body must not block others
         }
         if (!dead && health.IsSpawned && character != null && character.HasChosen) sawAlive = true;
 
@@ -60,7 +69,6 @@ public class DeathTopple : MonoBehaviour
         {
             toppled = false;
             if (body != null) { body.localPosition = baseLocalPosition; body.localRotation = baseLocalRotation; }
-            if (controller != null) controller.enabled = true;
             return;
         }
 

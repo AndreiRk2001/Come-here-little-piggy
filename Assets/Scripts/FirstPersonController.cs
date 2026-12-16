@@ -72,7 +72,9 @@ public class FirstPersonController : NetworkBehaviour
     private float crouchAmount; // 0 = standing, 1 = fully crouched (smoothed)
 
     // A dead player cannot move, jump, sprint or crouch (the death screen takes over).
-    private bool CanControl => (character == null || character.HasChosen) && (health == null || health.IsAlive);
+    private MatchState match;
+    private bool MatchOver { get { if (match == null) match = FindAnyObjectByType<MatchState>(); return match != null && match.IsOver; } }
+    private bool CanControl => (character == null || character.HasChosen) && (health == null || health.IsAlive) && !MatchOver;   // frozen once the match is decided
     private Health health;
 
     public Transform BodyVisual => bodyVisual;

@@ -285,6 +285,7 @@ public class PlayerInteractor : NetworkBehaviour
     {
         if (apple == null || !apple.ServerTryConsume()) return false;   // only one player can ever get a given apple
         if (TryGetComponent(out AppleBuff buff)) buff.ServerApply();
+        if (TryGetComponent(out Hunger hunger)) hunger.ServerFeedPig();   // an apple also fills 25% of the hunger bar
         return true;
     }
 

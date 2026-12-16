@@ -74,7 +74,9 @@ public class WolfController : NetworkBehaviour
     // The Wolf's standing body.
     private float standHeight, standCenterY, standEyeY;
 
-    private bool CanControl => (character == null || character.HasChosen) && (health == null || health.IsAlive);
+    private MatchState match;
+    private bool MatchOver { get { if (match == null) match = FindAnyObjectByType<MatchState>(); return match != null && match.IsOver; } }
+    private bool CanControl => (character == null || character.HasChosen) && (health == null || health.IsAlive) && !MatchOver;   // frozen once the match is decided
     private Health health;
 
     private void Awake()

@@ -441,14 +441,14 @@ MonoBehaviour:
   zone: {fileID: 39245641}
   radiusOffset: 0
   fogShader: {fileID: 4800000, guid: 97fe00ad074409c4682185fdf1749f94, type: 3}
-  thickness: 2
+  thickness: 3
+  softEdge: 0.6
   height: 9
   solidFraction: 0.5
-  segments: 96
-  density: 1.1
+  density: 0.7
   opacity: 1
   dayColor: {r: 0.82, g: 0.87, b: 0.92, a: 1}
-  wispiness: 0.3
+  wispiness: 0.5
   wispScale: 0.07
   driftSpeed: 0.015
   visibleAbove: 0.75
@@ -992,6 +992,8 @@ GameObject:
   - component: {fileID: 1878964730}
   - component: {fileID: 1878964729}
   - component: {fileID: 1878964731}
+  - component: {fileID: 1878964732}
+  - component: {fileID: 1878964733}
   m_Layer: 0
   m_Name: DayNightCycle
   m_TagString: Untagged
@@ -1066,6 +1068,7 @@ MonoBehaviour:
   wolfViolationTolerance: 1.5
   sun: {fileID: 275718902}
   transitionSeconds: 30
+  duskSeconds: 30
   lightingCatchUpSeconds: 1.5
   nightSunColor: {r: 0.35, g: 0.45, b: 0.85, a: 1}
   nightSunIntensity: 0.12
@@ -1074,6 +1077,40 @@ MonoBehaviour:
   nightSkyExposure: 0.12
   nightSkyTint: {r: 0.12, g: 0.15, b: 0.3, a: 1}
   timerScreenY: 0.06
+--- !u!114 &1878964732
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1878964728}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ec853776d50dc394e8f1967cdf6daf10, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::MatchState
+  ShowTopMostFoldoutHeaderGroup: 1
+  wolfWinDelaySeconds: 3
+--- !u!114 &1878964733
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1878964728}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 9138b1863ffe96c4fbd2dcd8efb6000d, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::AmbientAudio
+  dayAmbience: {fileID: 8300000, guid: e08c211461bc42b418a9465957e17d79, type: 3}
+  ambienceVolume: 0.5
+  heartbeat: {fileID: 8300000, guid: 65dc433ae466979469db9ed87fcbb86e, type: 3}
+  heartbeatSeconds: 30
+  heartbeatStartVolume: 0.6
+  heartbeatEndVolume: 1
+  ambienceDuck: 0.25
+  fadePerSecond: 1
 --- !u!1 &1967714764
 GameObject:
   m_ObjectHideFlags: 0

@@ -145,7 +145,9 @@ public class NetworkMenu : MonoBehaviour
         bool buildMenuOpen = local != null && local.TryGetComponent(out BuildSystem build) && build.MenuOpen;
         // ...and not while the death screen (which has its own Disconnect button) is up.
         bool dead = local != null && local.TryGetComponent(out DeathSystem death) && death.IsDead;
-        bool paused = chosen && Cursor.lockState != CursorLockMode.Locked && !buildMenuOpen && !dead;
+        var matchState = FindAnyObjectByType<MatchState>();
+        bool matchOver = matchState != null && matchState.IsOver;     // the result screen has its own button
+        bool paused = chosen && Cursor.lockState != CursorLockMode.Locked && !buildMenuOpen && !dead && !matchOver;
 
         if (paused)
         {
