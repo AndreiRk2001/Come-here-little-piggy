@@ -22,6 +22,7 @@ public class ControlsHelpUI : NetworkBehaviour
     [SerializeField] private float hintSeconds = 30f;
     private float hintStart = -1f;
     private bool hintDone;
+    private DayNightCycle cycle;
 
     public bool IsOpen => open;
     public void SetOpen(bool value) => open = value;
@@ -53,8 +54,10 @@ public class ControlsHelpUI : NetworkBehaviour
         if (GUI.Button(button, open ? "x" : "?", buttonStyle)) open = !open;
         GUI.color = previous;
 
+        if (cycle == null) cycle = FindAnyObjectByType<DayNightCycle>();
+        bool started = cycle == null || cycle.MatchStarted;
         if (open) hintDone = true;
-        if (!hintDone)
+        if (!hintDone && started)
         {
             if (hintStart < 0f) hintStart = Time.unscaledTime;
             float age = Time.unscaledTime - hintStart;

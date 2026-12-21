@@ -40,7 +40,13 @@ public class ForestZone : MonoBehaviour
     }
 
     public float OuterHalfExtent => outerHalfExtent;
-    public float InnerRadius => innerRadius;
+    public float InnerRadius => useForestGenerator && forest != null ? forest.MeanPlainRadius : innerRadius;
+    /// <summary>Radius of the open plain in the direction of this world point (the plain is not always a circle).</summary>
+    public float PlainRadiusAt(Vector3 point)
+    {
+        if (useForestGenerator && forest != null) return forest.PlainRadiusToward(point.x, point.z);
+        return innerRadius;
+    }
     public Vector2 Center => center;
 
     /// <summary>True if the point (ground plane only) is inside the zone, allowing "tolerance" metres of slack.</summary>
@@ -48,7 +54,7 @@ public class ForestZone : MonoBehaviour
     {
         float dx = point.x - center.x, dz = point.z - center.y;
         if (Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dz)) > outerHalfExtent + tolerance) return false;
-        return Mathf.Sqrt(dx * dx + dz * dz) >= innerRadius - tolerance;
+        return Mathf.Sqrt(dx * dx + dz * dz) >= PlainRadiusAt(point) - tolerance;
     }
 
     /// <summary>The closest point of the zone to this point (height is kept).</summary>
@@ -57,10 +63,11 @@ public class ForestZone : MonoBehaviour
         float dx = Mathf.Clamp(point.x - center.x, -outerHalfExtent, outerHalfExtent);
         float dz = Mathf.Clamp(point.z - center.y, -outerHalfExtent, outerHalfExtent);
         float r = Mathf.Sqrt(dx * dx + dz * dz);
-        if (r < innerRadius)
+        float inner = PlainRadiusAt(new Vector3(center.x + dx, 0f, center.y + dz));
+        if (r < inner)
         {
             if (r < 1e-4f) { dx = 1f; dz = 0f; r = 1f; }
-            float k = innerRadius / r;
+            float k = inner / r;
             dx *= k; dz *= k;
         }
         return new Vector3(center.x + dx, point.y, center.y + dz);

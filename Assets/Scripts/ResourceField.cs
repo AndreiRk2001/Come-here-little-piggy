@@ -27,6 +27,37 @@ public class ResourceField : NetworkBehaviour
     [Tooltip("Used for hay bundles and large hay piles.")]
     [SerializeField] private Material hayMaterial;
 
+    [System.Serializable]
+    private struct Visual
+    {
+        [Tooltip("Models to use (one is picked per object, the same on every peer). Empty = the built-in placeholder shapes.")]
+        public Mesh[] meshes;
+        public Material material;
+        [Tooltip("Uniform scale applied to the model (the models are about 1 m).")]
+        public float scale;
+    }
+
+    [Header("Models (optional: leave empty for the old placeholder shapes)")]
+    [SerializeField] private Visual twigVisual;
+    [SerializeField] private Visual pebbleVisual;
+    [SerializeField] private Visual logVisual;
+    [SerializeField] private Visual rockVisual;
+    [SerializeField] private Visual hayBundleVisual;
+    [SerializeField] private Visual hayPileVisual;
+
+    private Visual VisualOf(ResourceType t)
+    {
+        switch (t)
+        {
+            case ResourceType.Twig: return twigVisual;
+            case ResourceType.Pebble: return pebbleVisual;
+            case ResourceType.Log: return logVisual;
+            case ResourceType.Rock: return rockVisual;
+            case ResourceType.HayBundle: return hayBundleVisual;
+            default: return hayPileVisual;
+        }
+    }
+
     [Header("Placement (chosen once by the server when the match starts)")]
     [Tooltip("How many of each type spawn: a random number between min and max (inclusive).")]
     [SerializeField] private Vector2Int twigCount = new Vector2Int(162, 234);
@@ -39,6 +70,12 @@ public class ResourceField : NetworkBehaviour
     [Tooltip("Spawn points are on a circle of this radius; nothing is placed within spawnClearRadius of them.")]
     [SerializeField] private float spawnCircleRadius = 3f;
     [SerializeField] private float spawnClearRadius = 2.5f;
+
+    [Header("Stone: high risk, high reward")]
+    [Tooltip("Share of the Rocks and Pebbles that are placed in a band just beyond the edge of the plain (at the entrance of the forest, where the Wolf roams by day). The rest are spread everywhere.")]
+    [SerializeField, Range(0f, 1f)] private float stoneForestShare = 0.7f;
+    [Tooltip("The band, in metres from the edge of the plain: negative = inside the plain, positive = into the forest.")]
+    [SerializeField] private Vector2 stoneForestBand = new Vector2(-2f, 14f);
 
     [Header("Gathering")]
     [SerializeField] private float interactDistance = 3f;
@@ -243,6 +280,7 @@ public class ResourceField : NetworkBehaviour
         int samples = Mathf.Max(1, evenSpreadSamples);
         for (int n = 0; n < count; n++)
         {
+            bool edgeBound = (type == ResourceType.Rock || type == ResourceType.Pebble) && rng.NextDouble() < stoneForestShare;   // this stone goes to the forest entrance
             // "Best candidate" placement: gather a few valid random spots and keep the one furthest from everything
             // already placed. Pure random placement clumps; this fills the gaps and spreads resources evenly, while
             // staying random. Every peer makes exactly the same random draws, so all peers get the same layout.
@@ -256,6 +294,7 @@ public class ResourceField : NetworkBehaviour
                 float variation = 0.85f + (float)rng.NextDouble() * 0.3f;
                 var p = new Vector2(x, z);
 
+                if (edgeBound && !InStoneBand(p)) continue;
                 if (BlocksPlacement(p, radius, trunkPos, trunkRad, -1)) continue;
                 valid++;
                 float score = ClearanceFromNodes(p, -1);
@@ -290,7 +329,8 @@ public class ResourceField : NetworkBehaviour
         }
         for (int i = 0; i < trunkPos.Count; i++)
         {
-            float r = trunkRad[i] + radius + 0.4f;
+            // the visible trunk (with its flared base) is wider than its collider: keep resources well clear, large ones further
+            float r = trunkRad[i] * 1.6f + radius + (radius > 1f ? 0.9f : 0.5f);
             if ((p - trunkPos[i]).sqrMagnitude < r * r) return true;
         }
         for (int i = 0; i < nodes.Count; i++)
@@ -321,6 +361,18 @@ public class ResourceField : NetworkBehaviour
             default:                  mesh = sphere;   material = stoneMaterial; scale = new Vector3(2.2f, 1.5f, 2.0f) * v; euler = new Vector3(0f, yaw, 0f); y = 0.55f * v; solid = true; break;
         }
 
+        // A real model replaces the placeholder shape: it stands on the ground (its lowest point at y = 0) and turns around the vertical axis only.
+        var visual = VisualOf(type);
+        bool model = visual.meshes != null && visual.meshes.Length > 0 && visual.meshes[nodes.Count % visual.meshes.Length] != null;
+        if (model)
+        {
+            mesh = visual.meshes[nodes.Count % visual.meshes.Length];
+            if (visual.material != null) material = visual.material;
+            float s = Mathf.Max(0.01f, visual.scale) * v;
+            scale = Vector3.one * s; euler = new Vector3(0f, yaw, 0f);
+            y = -mesh.bounds.min.y * s;
+        }
+
         go.transform.localPosition = new Vector3(p.x, y, p.y);
         go.transform.localRotation = Quaternion.Euler(euler);
         go.transform.localScale = scale;
@@ -335,7 +387,13 @@ public class ResourceField : NetworkBehaviour
         // Small objects: a slightly generous trigger box (easy to aim at, never blocks movement).
         // Large objects: a solid box so players cannot walk through them.
         var box = go.AddComponent<BoxCollider>();
-        switch (type)
+        if (model)
+        {
+            var b = mesh.bounds;
+            box.center = b.center;
+            box.size = solid ? b.size * 0.95f : Vector3.Max(b.size * 1.3f, Vector3.one * (0.9f / scale.x));   // small things get a generous trigger
+        }
+        else switch (type)
         {
             case ResourceType.Twig: box.size = new Vector3(3f, 2f, 3f); break;
             case ResourceType.Pebble: box.size = new Vector3(1.4f, 1.6f, 1.4f); break;
@@ -508,12 +566,15 @@ public class ResourceField : NetworkBehaviour
     private bool TryFindSpot(int slot, out Vector3 spot)
     {
         spot = Vector3.zero;
+        bool edgeBound = nodes[slot].type == ResourceType.Pebble && Random.value < stoneForestShare;
         float radius = nodes[slot].radius;
         int samples = Mathf.Max(1, evenSpreadSamples);
         bool found = false; float bestScore = -1f; Vector2 best = Vector2.zero; int valid = 0;
         for (int attempt = 0; attempt < 400 && valid < samples; attempt++)
         {
             var p = new Vector2(Random.Range(-halfExtent, halfExtent), Random.Range(-halfExtent, halfExtent));
+            if (edgeBound && !InStoneBand(p)) continue;
+            if (!HasGround(p)) continue;
             if (BlocksPlacement(p, radius, trunkPositions, trunkRadii, slot)) continue;
             if (PlayerNearPoint(p, radius) || BuildingNear(new Vector3(p.x, 0f, p.y), radius)) continue;
             valid++;
@@ -522,6 +583,23 @@ public class ResourceField : NetworkBehaviour
         }
         if (found) spot = new Vector3(best.x, nodes[slot].position.y, best.y);
         return found;
+    }
+
+    /// <summary>True if p lies in the stone band just beyond the edge of the plain.</summary>
+    private bool InStoneBand(Vector2 p)
+    {
+        if (forest == null) return true;
+        var c = forest.CenterXZ;
+        float outwards = Vector2.Distance(p, c) - forest.PlainRadiusToward(p.x, p.y);
+        return outwards >= stoneForestBand.x && outwards <= stoneForestBand.y;
+    }
+
+    /// <summary>Safety: a new position must have the ground under it (nothing may appear in empty space).</summary>
+    private static bool HasGround(Vector2 p)
+    {
+        foreach (var hit in Physics.RaycastAll(new Vector3(p.x, 60f, p.y), Vector3.down, 120f, ~0, QueryTriggerInteraction.Ignore))
+            if (hit.collider.gameObject.name == "Ground") return true;
+        return false;
     }
 
     private bool PlayerNearPoint(Vector2 p, float radius)

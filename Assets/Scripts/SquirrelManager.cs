@@ -15,6 +15,8 @@ public class SquirrelManager : NetworkBehaviour
     [Tooltip("Extra damage to buildings per squirrel eaten (0.05 = +5%).")]
     [SerializeField] private float buffPerSquirrel = 0.05f;
     [SerializeField] private int maxStacks = 3;
+    [Tooltip("Squirrels vanish this many seconds before the day ends and come back with the next day.")]
+    [SerializeField] private float vanishBeforeNightSeconds = 10f;
 
     private readonly NetworkVariable<int> stacks = new NetworkVariable<int>(0);
     private readonly System.Collections.Generic.List<Squirrel> alive = new System.Collections.Generic.List<Squirrel>();
@@ -47,6 +49,13 @@ public class SquirrelManager : NetworkBehaviour
         }
 
         alive.RemoveAll(s => s == null || !s.IsSpawned);
+        bool squirrelTime = cycle == null || !cycle.IsReady || (cycle.Phase == CyclePhase.Day && cycle.Remaining > vanishBeforeNightSeconds);
+        if (!squirrelTime)
+        {
+            foreach (var s in alive) if (s != null && s.IsSpawned) s.NetworkObject.Despawn(true);
+            alive.Clear();
+            return;
+        }
         if (squirrelPrefab != null && zone != null && alive.Count < squirrelCount && Time.time >= nextSpawn)
         {
             nextSpawn = Time.time + (alive.Count == 0 ? 1f : respawnSeconds / Mathf.Max(1, squirrelCount));
@@ -60,7 +69,8 @@ public class SquirrelManager : NetworkBehaviour
         {
             var c = zone.Center;
             float angle = Random.Range(0f, Mathf.PI * 2f);
-            float radius = Random.Range(zone.InnerRadius + 2f, zone.OuterHalfExtent - 3f);
+            var dirPoint = new Vector3(c.x + Mathf.Cos(angle), 0f, c.y + Mathf.Sin(angle));
+            float radius = Random.Range(zone.PlainRadiusAt(dirPoint) + 2f, zone.OuterHalfExtent - 3f);
             var p = new Vector3(c.x + Mathf.Cos(angle) * radius, 0f, c.y + Mathf.Sin(angle) * radius);
             if (!zone.Contains(p)) continue;
             bool ground = false;

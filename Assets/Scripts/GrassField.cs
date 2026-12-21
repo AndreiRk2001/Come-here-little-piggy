@@ -179,7 +179,7 @@ public class GrassField : MonoBehaviour
                 // Patches and bare spots from a smooth noise field.
                 float noise = Mathf.PerlinNoise(x * patchNoiseScale + 11.3f, z * patchNoiseScale + 47.9f);
                 float coverage = Mathf.Lerp(minCoverage, maxCoverage, Mathf.SmoothStep(0f, 1f, noise));
-                if (arenaRadius > 0f && new Vector2(x, z).magnitude < arenaRadius) coverage *= arenaCoverage;
+                if (forest != null && arenaRadius > 0f && forest.PlainContains(x, z)) coverage *= arenaCoverage;
                 if (uSkip > coverage) continue;
 
                 var p = new Vector2(x, z);

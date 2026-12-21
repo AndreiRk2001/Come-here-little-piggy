@@ -216,7 +216,9 @@ public class NetworkMenu : MonoBehaviour
         bool dead = local != null && local.TryGetComponent(out DeathSystem death) && death.IsDead;
         var matchState = FindAnyObjectByType<MatchState>();
         bool matchOver = matchState != null && matchState.IsOver;     // the result screen has its own button
-        bool paused = chosen && Cursor.lockState != CursorLockMode.Locked && !buildMenuOpen && !dead && !matchOver;
+        var lobby = FindAnyObjectByType<DayNightCycle>();
+        bool waitingLobby = lobby != null && lobby.IsSpawned && !lobby.MatchStarted;   // the lobby panel is up, not the pause menu
+        bool paused = chosen && Cursor.lockState != CursorLockMode.Locked && !buildMenuOpen && !dead && !matchOver && !waitingLobby;
 
         if (paused)
         {

@@ -587,7 +587,7 @@ MonoBehaviour:
   roofSamePlaceDistance: 2
   maxPlaceDistance: 7
   serverDistanceTolerance: 3
-  halfExtent: 48
+  halfExtent: 64
   placeCooldown: 0.4
 --- !u!114 &6248137849130596877
 MonoBehaviour:
@@ -679,7 +679,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::PlayerInteractor
   ShowTopMostFoldoutHeaderGroup: 1
-  healthBarDistance: 12
+  healthBarDistance: 6
   repairRange: 4
   repairSeconds: 1.5
   eatRange: 4

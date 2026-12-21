@@ -152,8 +152,8 @@ MonoBehaviour:
   forest: {fileID: 1967714766}
   edgeMargin: 1
   center: {x: 0, y: 0}
-  outerHalfExtent: 49
-  innerRadius: 28
+  outerHalfExtent: 65
+  innerRadius: 38
 --- !u!4 &39245642
 Transform:
   m_ObjectHideFlags: 0
@@ -277,7 +277,7 @@ Transform:
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 10, y: 1, z: 10}
+  m_LocalScale: {x: 40, y: 1, z: 40}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 0}
@@ -547,7 +547,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::GrassField
   forest: {fileID: 1967714766}
   sourceMaterial: {fileID: 2100000, guid: f5ee79a3d57f8e14b905f9ff5c4a05f9, type: 2}
-  halfExtent: 50
+  halfExtent: 63
   edgeInset: 0.4
   seed: 777
   cellSize: 0.38
@@ -770,15 +770,50 @@ MonoBehaviour:
   woodMaterial: {fileID: 2100000, guid: 9d66fa0d3ce3c77449076a4eabac77be, type: 2}
   stoneMaterial: {fileID: 2100000, guid: aee5cc84443524347bd6b9842f528b06, type: 2}
   hayMaterial: {fileID: 2100000, guid: 2523269bd5876974a92b6dda455514d3, type: 2}
+  twigVisual:
+    meshes:
+    - {fileID: -680277549932708475, guid: 3fd4c0afb9fff5040af06fdf356a762d, type: 3}
+    material: {fileID: 2100000, guid: ecb2797f10ec2eb4c9ac4b2f97297729, type: 2}
+    scale: 3.2
+  pebbleVisual:
+    meshes:
+    - {fileID: 5100010459463596484, guid: 2dce53dec2d72fb439779e67e2ae9b28, type: 3}
+    material: {fileID: 2100000, guid: ecb2797f10ec2eb4c9ac4b2f97297729, type: 2}
+    scale: 2.4
+  logVisual:
+    meshes:
+    - {fileID: -2065538494883675387, guid: 17ca446a41bf9e2448b8013829c0467a, type: 3}
+    material: {fileID: 2100000, guid: ecb2797f10ec2eb4c9ac4b2f97297729, type: 2}
+    scale: 3
+  rockVisual:
+    meshes:
+    - {fileID: -4724213862223670609, guid: 104eaa6f47d42ea40a7f1754eb769cec, type: 3}
+    - {fileID: -1210129167620174417, guid: e1f13401d4a46af4582a4c0a84eb272a, type: 3}
+    - {fileID: 7640321492218759047, guid: 76340543afbebee4281644cb8598a376, type: 3}
+    material: {fileID: 2100000, guid: ecb2797f10ec2eb4c9ac4b2f97297729, type: 2}
+    scale: 3
+  hayBundleVisual:
+    meshes:
+    - {fileID: 1999373525466771647, guid: 848ffce9bfe3ec54eb641ea0b3a309de, type: 3}
+    - {fileID: 2856037040571565379, guid: 3e2e2bebca9985245b93d25fe70e4001, type: 3}
+    material: {fileID: 2100000, guid: 2b925cd03ec46be438f2b2f881ee1a88, type: 2}
+    scale: 0.6
+  hayPileVisual:
+    meshes:
+    - {fileID: 5898699143645823312, guid: 5d6d62a30d3c4e443887f3fd7a1046ce, type: 3}
+    material: {fileID: 2100000, guid: 2b925cd03ec46be438f2b2f881ee1a88, type: 2}
+    scale: 0.8
   twigCount: {x: 162, y: 234}
   pebbleCount: {x: 126, y: 198}
   logCount: {x: 14, y: 24}
   rockCount: {x: 12, y: 22}
   hayBundleCount: {x: 36, y: 72}
   hayPileCount: {x: 10, y: 17}
-  halfExtent: 47
+  halfExtent: 53
   spawnCircleRadius: 3
   spawnClearRadius: 2.5
+  stoneForestShare: 0.7
+  stoneForestBand: {x: -2, y: 14}
   interactDistance: 3
   smallGatherSeconds: 1
   largeGatherSeconds: 7
@@ -1084,6 +1119,8 @@ MonoBehaviour:
   nightSkyExposure: 0.12
   nightSkyTint: {r: 0.12, g: 0.15, b: 0.3, a: 1}
   timerScreenY: 0.06
+  wolfDrawSeconds: 3
+  fullLobbyPlayers: 4
   bannerSeconds: 4
 --- !u!114 &1878964732
 MonoBehaviour:
@@ -1137,6 +1174,7 @@ MonoBehaviour:
   respawnSeconds: 15
   buffPerSquirrel: 0.05
   maxStacks: 3
+  vanishBeforeNightSeconds: 10
 --- !u!1 &1967714764
 GameObject:
   m_ObjectHideFlags: 0
@@ -1238,19 +1276,24 @@ MonoBehaviour:
     maxHeightScale: 3.6
     trunkRadius: 0.95
     trunkHeight: 2
-  halfExtent: 50
+  halfExtent: 66
   edgeInset: 1.5
-  clearRadius: 28
-  clearRadiusJitter: 6
-  fadeWidth: 14
+  clearRadius: 38
+  clearRadiusJitter: 5
+  fadeWidth: 16
+  plainStretch: {x: 1, y: 1}
+  bayCount: 0
+  bayDepth: 0
+  bayWidthDegrees: 16
+  bayAngleOffset: 0
   seed: 20260
   denseSpacing: 3.4
   sparseSpacing: 7
-  wallWidth: 5
+  wallWidth: 6
   wallSpacing: 2.7
   noiseScale: 0.07
-  maxTrees: 1500
-  maxAttempts: 120000
+  maxTrees: 3600
+  maxAttempts: 400000
   stretchVariation: 0.12
   maxLeanDegrees: 3
   tints:

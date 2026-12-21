@@ -28,6 +28,7 @@ public class MatchState : NetworkBehaviour
     private float wolfWinStart;
     private GUIStyle titleStyle, subStyle, buttonStyle;
     private NetworkMenu menu;
+    private DayNightCycle cycle;
 
     public MatchPhase Phase => (MatchPhase)phase.Value;
     public MatchWinner Winner => (MatchWinner)winner.Value;
@@ -53,6 +54,8 @@ public class MatchState : NetworkBehaviour
 
     private void ServerEvaluate()
     {
+        if (cycle == null) cycle = GetComponent<DayNightCycle>();
+        if (cycle != null && !cycle.MatchStarted) return;   // nothing can be won before the match has started
         if (phase.Value == (byte)MatchPhase.Over) return;
 
         int unchosen = 0, wolves = 0, wolvesAlive = 0, pigs = 0, pigsAlive = 0;

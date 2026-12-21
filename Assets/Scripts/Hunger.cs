@@ -40,7 +40,9 @@ public class Hunger : NetworkBehaviour
 
     /// <summary>True while this player is the Wolf. Same answer on every peer.</summary>
     public bool IsWolf => wolf != null && wolf.IsActiveWolf;
-    private bool InPlay => character != null && character.HasChosen && health != null && health.IsAlive;
+    private DayNightCycle cycle;
+    private bool Started { get { if (cycle == null) cycle = FindAnyObjectByType<DayNightCycle>(); return cycle == null || cycle.MatchStarted; } }
+    private bool InPlay => character != null && character.HasChosen && health != null && health.IsAlive && Started;   // the stomach starts to empty with the match
 
     private void Awake()
     {

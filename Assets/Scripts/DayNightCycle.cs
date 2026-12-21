@@ -78,6 +78,14 @@ public class DayNightCycle : NetworkBehaviour
     [SerializeField, Range(0f, 0.5f)] private float timerScreenY = 0.06f;
 
     private readonly NetworkVariable<CycleState> state = new NetworkVariable<CycleState>(default, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+    private readonly NetworkVariable<bool> started = new NetworkVariable<bool>(false);
+    // Server time at which a random player becomes the Wolf (nobody chose it); 0 = no draw pending.
+    private readonly NetworkVariable<double> wolfDrawAt = new NetworkVariable<double>(0d);
+    [Tooltip("When every player chose a Pig, the message \"someone must be the bad guy\" shows this long before one of them becomes the Wolf.")]
+    [SerializeField] private float wolfDrawSeconds = 3f;
+    [Header("Lobby")]
+    [Tooltip("The match starts by itself when this many players are connected and all have chosen a character. With fewer, a majority must vote to start.")]
+    [SerializeField] private int fullLobbyPlayers = 4;
 
     // lighting memory (day = whatever the scene was authored with)
     private Color dayColor; private float dayIntensity; private Quaternion dayRotation, nightRotation;
@@ -96,7 +104,9 @@ public class DayNightCycle : NetworkBehaviour
 
     // ------------------------------------------------------------------ public read API
 
-    public bool IsReady => IsSpawned && state.Value.duration > 0f;
+    public bool IsReady => IsSpawned && started.Value && state.Value.duration > 0f;
+    /// <summary>False while the lobby waits: everybody must choose a character (and, with fewer than 4 players, vote to start).</summary>
+    public bool MatchStarted => IsSpawned && started.Value;
     public CyclePhase Phase => (CyclePhase)state.Value.phase;
     public int PhaseIndex => state.Value.index;
     public float PhaseDuration => state.Value.duration;
@@ -135,7 +145,7 @@ public class DayNightCycle : NetworkBehaviour
     public override void OnNetworkSpawn()
     {
         if (forestZone == null) forestZone = FindAnyObjectByType<ForestZone>();
-        if (IsServer) StartPhase(CyclePhase.Day, NetworkManager.ServerTime.Time, 0);   // every match starts in DAY, 05:00
+        if (IsServer) started.Value = false;   // the first DAY (05:00) begins when the lobby is complete (see ServerCheckLobby)
         shownDaylight = -1f;
     }
 
@@ -172,7 +182,9 @@ public class DayNightCycle : NetworkBehaviour
     private void Update()
     {
         if (IsSpawned) UpdateLighting();
+        if (IsSpawned) UpdateLobbyCursor();
         if (!IsServer || !IsSpawned) return;
+        if (!started.Value) { ServerCheckLobby(); return; }
 
         double now = NetworkManager.ServerTime.Time;
         var s = state.Value;
@@ -191,6 +203,37 @@ public class DayNightCycle : NetworkBehaviour
         {
             nextWolfCheck = Time.time + wolfCheckInterval;
             ServerRelocateWolvesIfOutside(wolfViolationTolerance);
+        }
+    }
+
+    // ------------------------------------------------------------------ server: lobby
+
+    /// <summary>Starts the match once every connected player has chosen a character and either the lobby is full or a majority voted to start.</summary>
+    private void ServerCheckLobby()
+    {
+        int n = 0, chosen = 0, votes = 0, wolves = 0;
+        var pigs = new System.Collections.Generic.List<PlayerCharacter>();
+        foreach (var client in NetworkManager.ConnectedClientsList)
+        {
+            n++;
+            var p = client.PlayerObject;
+            if (p != null && p.TryGetComponent(out PlayerCharacter pc) && pc.HasChosen) { chosen++; if (pc.VotedStart) votes++; if (pc.ChoseWolf) wolves++; else pigs.Add(pc); }
+        }
+        if (n == 0 || chosen < n) { if (wolfDrawAt.Value != 0d) wolfDrawAt.Value = 0d; return; }
+
+        // Somebody must be the Wolf: if every player chose a Pig, one of them is drawn at random (a lone player is left alone, for testing).
+        if (n >= 2 && wolves == 0)
+        {
+            double now = NetworkManager.ServerTime.Time;
+            if (wolfDrawAt.Value == 0d) wolfDrawAt.Value = now + wolfDrawSeconds;
+            else if (now >= wolfDrawAt.Value) { pigs[UnityEngine.Random.Range(0, pigs.Count)].ServerMakeWolf(); wolfDrawAt.Value = 0d; }
+            return;
+        }
+        if (wolfDrawAt.Value != 0d) wolfDrawAt.Value = 0d;
+        if (n >= fullLobbyPlayers || votes * 2 > n)
+        {
+            started.Value = true;
+            StartPhase(CyclePhase.Day, NetworkManager.ServerTime.Time, 0);   // every match starts in DAY, 05:00
         }
     }
 
@@ -400,8 +443,49 @@ public class DayNightCycle : NetworkBehaviour
 
     // ------------------------------------------------------------------ UI
 
+    private bool wasStarted;
+
+    /// <summary>While the lobby waits the mouse stays free (nobody can play yet); when the match starts it is locked again.</summary>
+    private void UpdateLobbyCursor()
+    {
+        bool nowStarted = started.Value;
+        var local = NetworkManager != null && NetworkManager.LocalClient != null ? NetworkManager.LocalClient.PlayerObject : null;
+        bool chosen = local != null && local.TryGetComponent(out PlayerCharacter pc) && pc.HasChosen;
+        if (!nowStarted && chosen) { if (Cursor.lockState != CursorLockMode.None) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; } }
+        else if (nowStarted && !wasStarted && chosen) { Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false; }
+        wasStarted = nowStarted;
+    }
+
+    private void DrawLobby()
+    {
+        if (!IsSpawned || started.Value || NetworkManager == null || NetworkManager.LocalClient == null) return;
+        var local = NetworkManager.LocalClient.PlayerObject;
+        if (local == null || !local.TryGetComponent(out PlayerCharacter me) || !me.HasChosen) return;   // still on the selection screen
+        int n = 0, chosen = 0, votes = 0;
+        foreach (var pc in FindObjectsByType<PlayerCharacter>()) { n++; if (pc.HasChosen) { chosen++; if (pc.VotedStart) votes++; } }
+        float scale = Mathf.Clamp(Screen.height / 1080f, 1f, 2f);
+        GUI.depth = -30;
+        float w = 460f * scale, h = (n < fullLobbyPlayers ? 150f : 90f) * scale;
+        var box = new Rect((Screen.width - w) * 0.5f, Screen.height * 0.12f, w, h);
+        GUI.Box(box, "WAITING FOR PLAYERS");
+        var style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = Mathf.RoundToInt(18f * scale) };
+        GUI.Label(new Rect(box.x, box.y + 30f * scale, w, 28f * scale), "Characters chosen: " + chosen + " / " + n, style);
+        if (chosen < n) { GUI.Label(new Rect(box.x, box.y + 58f * scale, w, 28f * scale), "The match starts when everyone has chosen.", style); return; }
+        if (wolfDrawAt.Value > 0d)
+        {
+            style.fontStyle = FontStyle.Bold; style.normal.textColor = new Color(1f, 0.5f, 0.45f);
+            GUI.Label(new Rect(box.x, box.y + 58f * scale, w, 28f * scale), "Nobody chose the Wolf: someone must be the bad guy...", style);
+            return;
+        }
+        if (n >= fullLobbyPlayers) { GUI.Label(new Rect(box.x, box.y + 58f * scale, w, 28f * scale), "Starting...", style); return; }
+        GUI.Label(new Rect(box.x, box.y + 58f * scale, w, 28f * scale), "Votes to start with " + n + " players: " + votes + " / " + n + "  (majority starts)", style);
+        if (GUI.Button(new Rect(box.x + 40f * scale, box.y + 92f * scale, w - 80f * scale, 40f * scale), me.VotedStart ? "CANCEL VOTE" : "VOTE: START WITH " + n + " PLAYERS"))
+            me.SetStartVote(!me.VotedStart);
+    }
+
     private void OnGUI()
     {
+        DrawLobby();
         if (!IsReady) return;
         float scale = Mathf.Clamp(Screen.height / 1080f, 1f, 2f);
         GUI.depth = -30;

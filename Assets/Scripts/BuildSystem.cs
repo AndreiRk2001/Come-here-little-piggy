@@ -411,7 +411,7 @@ public class BuildSystem : NetworkBehaviour
         if (forestZone != null)
         {
             var c = forestZone.Center;
-            if (new Vector2(desired.x - c.x, desired.z - c.y).magnitude + reach > forestZone.InnerRadius - plainMargin) return PlaceResult.OutsidePlain;
+            if (new Vector2(desired.x - c.x, desired.z - c.y).magnitude + reach > forestZone.PlainRadiusAt(desired) - plainMargin) return PlaceResult.OutsidePlain;
         }
 
         var pieces = FindObjectsByType<BuildingPiece>();

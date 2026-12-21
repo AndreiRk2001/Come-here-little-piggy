@@ -56,6 +56,18 @@ public class ForestGenerator : MonoBehaviour
     [Tooltip("Distance over which the forest thickens from the arena edge to full density.")]
     [SerializeField] private float fadeWidth = 16f;
 
+    [Header("Plain shape (the open clearing)")]
+    [Tooltip("Stretches the clearing into an ellipse: x and z multiply clearRadius (1, 1 = a circle).")]
+    [SerializeField] private Vector2 plainStretch = Vector2.one;
+    [Tooltip("Bays: the clearing reaches into the forest in this many places, evenly spaced around it.")]
+    [SerializeField] private int bayCount = 0;
+    [Tooltip("How much further out (metres) the clearing reaches at the middle of a bay.")]
+    [SerializeField] private float bayDepth = 0f;
+    [Tooltip("Half-width of a bay in degrees.")]
+    [SerializeField] private float bayWidthDegrees = 18f;
+    [Tooltip("Direction (degrees) of the first bay.")]
+    [SerializeField] private float bayAngleOffset = 0f;
+
     [Header("Distribution")]
     [SerializeField] private int seed = 20260;
     [Tooltip("Centre-to-centre spacing in the densest forest.")]
@@ -104,6 +116,47 @@ public class ForestGenerator : MonoBehaviour
     public IReadOnlyList<float> TrunkRadii { get { EnsureGenerated(); return radii; } }
     public float HalfExtent => halfExtent;
     public float ClearRadius => clearRadius;
+    /// <summary>Average radius of the clearing (the fog ring and the squirrels use it as a rough size).</summary>
+    public float MeanPlainRadius => clearRadius * Mathf.Sqrt(Mathf.Max(0.1f, plainStretch.x * plainStretch.y)) + bayDepth * 0.25f;
+    public Vector2 CenterXZ => new Vector2(transform.position.x, transform.position.z);
+
+    /// <summary>Radius of the clearing in the given direction (radians, from the centre): ellipse + smooth wobble + bays.</summary>
+    public float PlainRadiusInDirection(float angle)
+    {
+        float a = clearRadius * Mathf.Max(0.1f, plainStretch.x), b = clearRadius * Mathf.Max(0.1f, plainStretch.y);
+        float c = Mathf.Cos(angle), s = Mathf.Sin(angle);
+        float r = a * b / Mathf.Sqrt(b * b * c * c + a * a * s * s);
+        if (clearRadiusJitter > 0f)
+        {
+            float n = Mathf.PerlinNoise(c * 1.6f + 23.4f, s * 1.6f + 51.7f);   // continuous around the circle
+            r += (n - 0.5f) * 2f * clearRadiusJitter;
+        }
+        if (bayCount > 0 && bayDepth > 0f)
+        {
+            float width = Mathf.Max(1f, bayWidthDegrees);
+            for (int i = 0; i < bayCount; i++)
+            {
+                float centre = bayAngleOffset + i * 360f / bayCount;
+                float d = Mathf.DeltaAngle(angle * Mathf.Rad2Deg, centre) / width;
+                r += bayDepth * Mathf.Exp(-d * d);
+            }
+        }
+        return r;
+    }
+
+    /// <summary>Radius of the clearing in the direction of a world point (relative to the centre).</summary>
+    public float PlainRadiusToward(float worldX, float worldZ)
+    {
+        var c = CenterXZ;
+        return PlainRadiusInDirection(Mathf.Atan2(worldZ - c.y, worldX - c.x));
+    }
+
+    public bool PlainContains(float worldX, float worldZ)
+    {
+        var c = CenterXZ;
+        float dx = worldX - c.x, dz = worldZ - c.y;
+        return Mathf.Sqrt(dx * dx + dz * dz) < PlainRadiusInDirection(Mathf.Atan2(dz, dx));
+    }
 
     private List<Vector3> treeScales = new List<Vector3>();
     private List<int> treeVariantOf = new List<int>();
@@ -266,13 +319,7 @@ public class ForestGenerator : MonoBehaviour
     }
 
     /// <summary>Radius of the open arena in the direction of (x, z): clearRadius, wobbled by smooth noise.</summary>
-    private float ClearRadiusAt(float x, float z)
-    {
-        if (clearRadiusJitter <= 0f) return clearRadius;
-        float angle = Mathf.Atan2(z, x);
-        float n = Mathf.PerlinNoise(Mathf.Cos(angle) * 1.6f + 23.4f, Mathf.Sin(angle) * 1.6f + 51.7f); // continuous around the circle
-        return clearRadius + (n - 0.5f) * 2f * clearRadiusJitter;
-    }
+    private float ClearRadiusAt(float x, float z) => PlainRadiusInDirection(Mathf.Atan2(z, x));
 
     /// <summary>Wanted centre-to-centre spacing at a point: tight in the boundary wall, otherwise varies with distance and noise.</summary>
     private float SpacingAt(float x, float z, float r)

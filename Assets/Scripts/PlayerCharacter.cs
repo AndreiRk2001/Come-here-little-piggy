@@ -23,6 +23,23 @@ public class PlayerCharacter : NetworkBehaviour
 
     // -1 = nothing chosen yet. Only the server writes it.
     private readonly NetworkVariable<int> selected = new NetworkVariable<int>(-1);
+    // "Start the match now" vote (only meaningful while the lobby waits for more players). Only the server writes it.
+    private readonly NetworkVariable<bool> startVote = new NetworkVariable<bool>(false);
+    public bool VotedStart => startVote.Value;
+    public bool ChoseWolf => HasChosen && selected.Value < options.Length && options[selected.Value].usesWolfController;
+
+    /// <summary>Server only: nobody picked the Wolf, so this player becomes it.</summary>
+    public void ServerMakeWolf()
+    {
+        if (!IsServer) return;
+        for (int i = 0; i < options.Length; i++)
+            if (options[i].usesWolfController && !IsTaken(i)) { selected.Value = i; return; }
+    }
+
+    public void SetStartVote(bool vote) { if (IsSpawned && IsOwner && HasChosen) StartVoteRpc(vote); }
+
+    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+    private void StartVoteRpc(bool vote) { if (HasChosen) startVote.Value = vote; }
 
     public bool HasChosen => selected.Value >= 0;
     public int Selected => selected.Value;

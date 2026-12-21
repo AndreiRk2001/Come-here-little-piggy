@@ -18,7 +18,7 @@ public class PlayerInteractor : NetworkBehaviour
 
     [Header("Look")]
     [Tooltip("A building piece shows its health bar when you look at it from at most this far.")]
-    [SerializeField] private float healthBarDistance = 12f;
+    [SerializeField] private float healthBarDistance = 6f;
 
     [Header("Repair (R) - UNDEFINED IN THE DESIGN: placeholder values")]
     [SerializeField] private float repairRange = 4f;
