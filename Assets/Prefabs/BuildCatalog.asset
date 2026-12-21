@@ -92,6 +92,15 @@ MonoBehaviour:
     maxHealth: 100
     heightOffset: 0
     allowOnOtherPieces: 0
+    hayStat:
+      cost: 6
+      health: 40
+    woodStat:
+      cost: 8
+      health: 100
+    stoneStat:
+      cost: 14
+      health: 220
     parts:
     - position: {x: 0, y: 0.1, z: 0}
       euler: {x: 0, y: 0, z: 0}
@@ -107,6 +116,15 @@ MonoBehaviour:
     maxHealth: 100
     heightOffset: 0
     allowOnOtherPieces: 1
+    hayStat:
+      cost: 4
+      health: 40
+    woodStat:
+      cost: 6
+      health: 100
+    stoneStat:
+      cost: 10
+      health: 220
     parts:
     - position: {x: 0, y: 1.25, z: 0}
       euler: {x: 0, y: 0, z: 0}
@@ -122,11 +140,54 @@ MonoBehaviour:
     maxHealth: 100
     heightOffset: 0
     allowOnOtherPieces: 1
+    hayStat:
+      cost: 4
+      health: 40
+    woodStat:
+      cost: 6
+      health: 100
+    stoneStat:
+      cost: 10
+      health: 220
     parts:
     - position: {x: 0, y: 0.1, z: 0}
       euler: {x: 0, y: 0, z: 0}
       scale: {x: 3, y: 0.2, z: 3}
       material: 2
+      solid: 1
+  - displayName: Wall with Opening
+    kind: 1
+    buildable: 1
+    wood: 0
+    stone: 0
+    hay: 0
+    maxHealth: 100
+    heightOffset: 0
+    allowOnOtherPieces: 1
+    hayStat:
+      cost: 3
+      health: 40
+    woodStat:
+      cost: 5
+      health: 100
+    stoneStat:
+      cost: 8
+      health: 220
+    parts:
+    - position: {x: -1.05, y: 1.25, z: 0}
+      euler: {x: 0, y: 0, z: 0}
+      scale: {x: 0.9, y: 2.5, z: 0.2}
+      material: 0
+      solid: 1
+    - position: {x: 1.05, y: 1.25, z: 0}
+      euler: {x: 0, y: 0, z: 0}
+      scale: {x: 0.9, y: 2.5, z: 0.2}
+      material: 0
+      solid: 1
+    - position: {x: 0, y: 2.3, z: 0}
+      euler: {x: 0, y: 0, z: 0}
+      scale: {x: 1.2, y: 0.4, z: 0.2}
+      material: 0
       solid: 1
   woodMaterial: {fileID: 2100000, guid: 9d66fa0d3ce3c77449076a4eabac77be, type: 2}
   stoneMaterial: {fileID: 2100000, guid: aee5cc84443524347bd6b9842f528b06, type: 2}

@@ -229,7 +229,12 @@ public class WolfAttack : NetworkBehaviour
             if (TryDamagePlayer(target, col)) hitSomething = true;
         }
 
-        if (closestPiece != null && closestPiece.ServerDamage(damage) > 0) hitSomething = true;   // the same damage as against a Pig
+        if (closestPiece != null)
+        {
+            var squirrels = FindAnyObjectByType<SquirrelManager>();   // the squirrel buff adds damage against buildings only
+            int pieceDamage = squirrels != null ? Mathf.RoundToInt(damage * squirrels.BuildingDamageMultiplier) : damage;
+            if (closestPiece.ServerDamage(pieceDamage) > 0) hitSomething = true;
+        }   // the same damage as against a Pig
 
         ShowSlashRpc(center, rotation, onSurface);   // every player EXCEPT the owner (who already saw it instantly)
         if (hitSomething) HitConfirmRpc();           // only the Wolf's owner sees the hit feedback

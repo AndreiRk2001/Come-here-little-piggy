@@ -42,6 +42,7 @@ public class BuildingPiece : NetworkBehaviour
     // Server writes (during spawn); everyone reads.
     private readonly NetworkVariable<int> item = new NetworkVariable<int>(-1);
     private readonly NetworkVariable<int> level = new NetworkVariable<int>(0);
+    private readonly NetworkVariable<byte> material = new NetworkVariable<byte>((byte)BuildCatalog.PartMaterial.Wood);
     private readonly NetworkVariable<int> hp = new NetworkVariable<int>(0);
     private readonly NetworkVariable<ulong> builder = new NetworkVariable<ulong>(ulong.MaxValue);
     private readonly NetworkVariable<int> hitSerial = new NetworkVariable<int>(0);
@@ -54,7 +55,8 @@ public class BuildingPiece : NetworkBehaviour
     /// <summary>Wall: 1 = on a foundation, 2 = on a level-1 wall, ... Roof: the level of the walls under it. Foundation: 0.</summary>
     public int Level => level.Value;
     public int Hp => hp.Value;
-    public int MaxHp => ItemData != null ? Mathf.Max(1, ItemData.maxHealth) : 1;
+    public BuildCatalog.PartMaterial PieceMaterial => (BuildCatalog.PartMaterial)material.Value;
+    public int MaxHp => ItemData != null ? ItemData.HealthFor(PieceMaterial) : 1;
     public bool IsDamaged => hp.Value < MaxHp;
     /// <summary>Client id of the Pig who built this piece (ulong.MaxValue if unknown).</summary>
     public ulong BuilderClientId => builder.Value;
@@ -70,6 +72,7 @@ public class BuildingPiece : NetworkBehaviour
     public bool DestroyWindowOpen => DestroyWindowRemaining > 0f && !Collapsing;
 
     private int pendingItem = -1, pendingLevel;
+    private BuildCatalog.PartMaterial pendingMaterial = BuildCatalog.PartMaterial.Wood;
     private ulong pendingBuilder = ulong.MaxValue;
 
     private Material whiteMaterial, dimMaterial;
@@ -80,9 +83,9 @@ public class BuildingPiece : NetworkBehaviour
     private bool collapseBodyAdded;
 
     /// <summary>Server only, before Spawn(). Remembered here; the network values are written during spawn.</summary>
-    public void ServerSetup(int itemIndex, int pieceLevel, ulong builderClientId)
+    public void ServerSetup(int itemIndex, int pieceLevel, ulong builderClientId, BuildCatalog.PartMaterial partMaterial)
     {
-        pendingItem = itemIndex; pendingLevel = pieceLevel; pendingBuilder = builderClientId;
+        pendingItem = itemIndex; pendingLevel = pieceLevel; pendingBuilder = builderClientId; pendingMaterial = partMaterial;
     }
 
     public override void OnNetworkSpawn()
@@ -92,7 +95,8 @@ public class BuildingPiece : NetworkBehaviour
         if (IsServer && pendingItem >= 0)
         {
             item.Value = pendingItem; level.Value = pendingLevel; builder.Value = pendingBuilder;
-            hp.Value = Mathf.Max(1, catalog.items[pendingItem].maxHealth);
+            material.Value = (byte)pendingMaterial;
+            hp.Value = catalog.items[pendingItem].HealthFor(pendingMaterial);
             placedAt.Value = NetworkManager.ServerTime.Time;
         }
 
@@ -100,7 +104,7 @@ public class BuildingPiece : NetworkBehaviour
         collapseStart.OnValueChanged += OnCollapseChanged;
 
         if (catalog == null || item.Value < 0 || item.Value >= catalog.items.Length) return;
-        catalog.Build(catalog.items[item.Value], transform, true, null);
+        catalog.Build(catalog.items[item.Value], transform, true, null, PieceMaterial);
 
         // A Foundation flattens the grass under it. Every peer does this itself when the piece appears (also for a
         // player who joins later), with the same box, so the cleared patch is identical everywhere.

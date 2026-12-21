@@ -5,7 +5,7 @@ using UnityEngine;
 /// Local, non-spatial background sound (every player hears their own copy; nothing is networked), driven by the
 /// DayNightCycle that sits on the same object:
 ///  - the forest ambience plays during the day and fades away with the dusk (it follows the cycle's Daylight);
-///  - the HEARTBEAT starts in the last heartbeatSeconds (30) of the day, gets louder as the night gets closer, and
+///  - the HEARTBEAT starts in the last heartbeatLastSeconds (30) of the day, gets louder as the night gets closer, and
 ///    fades out when the night begins. It is the warning "hide or get inside". The Wolf does not hear it (it is a warning
 ///    for the Pigs), and nobody hears it while dead or after the match is over.
 /// </summary>
@@ -19,7 +19,7 @@ public class AmbientAudio : MonoBehaviour
     [Header("Heartbeat (end of the day)")]
     [SerializeField] private AudioClip heartbeat;
     [Tooltip("The heartbeat starts this many seconds before the day ends.")]
-    [SerializeField] private float heartbeatSeconds = 30f;
+    [SerializeField] private float heartbeatLastSeconds = 15f;
     [SerializeField, Range(0f, 1f)] private float heartbeatStartVolume = 0.6f;
     [SerializeField, Range(0f, 1f)] private float heartbeatEndVolume = 1f;
     [Tooltip("While the heartbeat plays, the forest ambience is this much quieter (0.25 = 25% lower).")]
@@ -55,7 +55,7 @@ public class AmbientAudio : MonoBehaviour
         if (ready && heartbeat != null && cycle.Phase == CyclePhase.Day && ShouldWarnLocalPlayer())
         {
             float left = cycle.Remaining;
-            if (left <= heartbeatSeconds) heartbeatTarget = Mathf.Lerp(heartbeatEndVolume, heartbeatStartVolume, Mathf.Clamp01(left / heartbeatSeconds));
+            if (left <= heartbeatLastSeconds) heartbeatTarget = Mathf.Lerp(heartbeatEndVolume, heartbeatStartVolume, Mathf.Clamp01(left / heartbeatLastSeconds));
         }
         heartbeatLevel = Mathf.MoveTowards(heartbeatLevel, heartbeatTarget, fadePerSecond * dt);
         Apply(heartbeatSource, heartbeatLevel);

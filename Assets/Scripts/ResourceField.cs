@@ -44,6 +44,9 @@ public class ResourceField : NetworkBehaviour
     [SerializeField] private float interactDistance = 3f;
     [SerializeField] private float smallGatherSeconds = 1f;
     [SerializeField] private float largeGatherSeconds = 7f;
+    [Tooltip("Gather time multipliers by material (wood is the base values above). Hay is quickest, stone slowest: 1 : 1.5 : 2.5 of the hay time.")]
+    [SerializeField] private float hayTimeFactor = 0.6f;
+    [SerializeField] private float stoneTimeFactor = 1.5f;
     [Header("Apple buff (stone gathering)")]
     [Tooltip("While the Apple buff is active, a Pebble takes this fraction of the normal small gather time (0.5 = twice as fast).")]
     [SerializeField] private float pebbleBuffFactor = 0.5f;
@@ -124,7 +127,8 @@ public class ResourceField : NetworkBehaviour
     public bool IsLarge(int id) => IsLargeType(nodes[id].type);
     private static bool IsLargeType(ResourceType t) => t == ResourceType.Log || t == ResourceType.Rock || t == ResourceType.HayPile;
     /// <summary>The BASE duration (never changed by buffs).</summary>
-    public float GatherSeconds(int id) => IsLarge(id) ? largeGatherSeconds : smallGatherSeconds;
+    public float GatherSeconds(int id) => (IsLarge(id) ? largeGatherSeconds : smallGatherSeconds) * TimeFactor(nodes[id].type);
+    private float TimeFactor(ResourceType t) => (t == ResourceType.HayBundle || t == ResourceType.HayPile) ? hayTimeFactor : (t == ResourceType.Pebble || t == ResourceType.Rock) ? stoneTimeFactor : 1f;
 
     /// <summary>
     /// The duration for one player: the base value, except while that player has the Apple buff. Then Pebbles take half
@@ -137,8 +141,8 @@ public class ResourceField : NetworkBehaviour
         if (who == null || !who.TryGetComponent(out AppleBuff buff) || !buff.IsActive) return baseSeconds;
         switch (nodes[id].type)
         {
-            case ResourceType.Pebble: return smallGatherSeconds * pebbleBuffFactor;
-            case ResourceType.Rock: return rockBuffedSeconds;
+            case ResourceType.Pebble: return smallGatherSeconds * stoneTimeFactor * pebbleBuffFactor;
+            case ResourceType.Rock: return rockBuffedSeconds * stoneTimeFactor;
             default: return baseSeconds;
         }
     }

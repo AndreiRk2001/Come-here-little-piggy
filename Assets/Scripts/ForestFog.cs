@@ -45,6 +45,8 @@ public class ForestFog : MonoBehaviour
     [Tooltip("The fog fades out as the light drops: fully visible above 'visibleAbove', gone below 'goneBelow'.")]
     [SerializeField, Range(0f, 1f)] private float visibleAbove = 0.75f;
     [SerializeField, Range(0f, 1f)] private float goneBelow = 0.4125f;
+    [Tooltip("The fog stays until the last seconds of the day, then fades out over this long and is gone when the night begins.")]
+    [SerializeField] private float fadeOutSeconds = 5f;
     [SerializeField] private int seed = 4242;
 
     private Material material;
@@ -106,14 +108,16 @@ public class ForestFog : MonoBehaviour
     private void Update()
     {
         if (material == null) return;
-        Apply(cycle != null ? cycle.Daylight : 1f);
+        Apply(cycle != null ? cycle.DaylightIgnoringSunset : 1f);
     }
 
     /// <summary>Colour and visibility from the light: dense by day, gone at night.</summary>
     private void Apply(float daylight)
     {
         float t = Mathf.Clamp01((daylight - goneBelow) / Mathf.Max(0.01f, visibleAbove - goneBelow));
-        CurrentAlpha = opacity * (t * t * (3f - 2f * t));
+        float eve = 1f;
+        if (cycle != null && cycle.IsReady && cycle.Phase == CyclePhase.Day) { float x = Mathf.Clamp01(cycle.Remaining / Mathf.Max(0.01f, fadeOutSeconds)); eve = x * x * (3f - 2f * x); }
+        CurrentAlpha = opacity * (t * t * (3f - 2f * t)) * eve;
         material.SetColor("_FogColor", dayColor);
         material.SetFloat("_Opacity", CurrentAlpha);
         bool visible = CurrentAlpha > 0.004f;

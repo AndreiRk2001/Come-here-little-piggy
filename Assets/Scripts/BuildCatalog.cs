@@ -24,6 +24,14 @@ public class BuildCatalog : ScriptableObject
         public bool solid;
     }
 
+    /// <summary>Cost (of the one material the piece is made of) and hit points for one material.</summary>
+    [Serializable]
+    public struct MatStat
+    {
+        public int cost;
+        public int health;
+    }
+
     [Serializable]
     public class Item
     {
@@ -44,7 +52,21 @@ public class BuildCatalog : ScriptableObject
         public float heightOffset;
         [Tooltip("Unused: which pieces may overlap is decided by the piece kind. Kept for old data.")]
         public bool allowOnOtherPieces;
+        [Header("Per material (Hay / Wood / Stone): cost is paid in that same material. All zero = use the old values above.")]
+        public MatStat hayStat;
+        public MatStat woodStat;
+        public MatStat stoneStat;
         public Part[] parts = new Part[0];
+
+        public bool HasMaterialStats => hayStat.cost > 0 || woodStat.cost > 0 || stoneStat.cost > 0;
+        public MatStat Stat(PartMaterial m) => m == PartMaterial.Stone ? stoneStat : m == PartMaterial.Hay ? hayStat : woodStat;
+        public int HealthFor(PartMaterial m) => HasMaterialStats ? Mathf.Max(1, Stat(m).health) : Mathf.Max(1, maxHealth);
+        public void CostFor(PartMaterial m, out int woodCost, out int stoneCost, out int hayCost)
+        {
+            if (!HasMaterialStats) { woodCost = wood; stoneCost = stone; hayCost = hay; return; }
+            int c = Stat(m).cost;
+            woodCost = m == PartMaterial.Wood ? c : 0; stoneCost = m == PartMaterial.Stone ? c : 0; hayCost = m == PartMaterial.Hay ? c : 0;
+        }
     }
 
     public Item[] items = new Item[0];
@@ -74,17 +96,18 @@ public class BuildCatalog : ScriptableObject
         size = max - min;
     }
 
-    public string CostText(Item item)
+    public string CostText(Item item, PartMaterial m)
     {
+        item.CostFor(m, out int w, out int st, out int h);
         string s = "";
-        if (item.wood > 0) s += "Wood " + item.wood + "  ";
-        if (item.stone > 0) s += "Stone " + item.stone + "  ";
-        if (item.hay > 0) s += "Hay " + item.hay + "  ";
+        if (w > 0) s += "Wood " + w + "  ";
+        if (st > 0) s += "Stone " + st + "  ";
+        if (h > 0) s += "Hay " + h + "  ";
         return s.Trim();
     }
 
     /// <summary>Creates the item's boxes under parent. overrideMaterial is used for ghost previews.</summary>
-    public void Build(Item item, Transform parent, bool colliders, Material overrideMaterial)
+    public void Build(Item item, Transform parent, bool colliders, Material overrideMaterial, PartMaterial? forced = null)
     {
         var cube = Resources.GetBuiltinResource<Mesh>("Cube.fbx");
         for (int i = 0; i < item.parts.Length; i++)
@@ -97,7 +120,7 @@ public class BuildCatalog : ScriptableObject
             go.transform.localScale = part.scale;
             go.AddComponent<MeshFilter>().sharedMesh = cube;
             var mr = go.AddComponent<MeshRenderer>();
-            mr.sharedMaterial = overrideMaterial != null ? overrideMaterial : MaterialFor(part.material);
+            mr.sharedMaterial = overrideMaterial != null ? overrideMaterial : MaterialFor(forced ?? part.material);
             if (overrideMaterial != null) mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             if (colliders && part.solid) go.AddComponent<BoxCollider>();
         }

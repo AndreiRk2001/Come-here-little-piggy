@@ -3,7 +3,7 @@ using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
-public enum PlaceResult { Ok, NoSupport, TooHigh, Obstructed, InvalidGround, NotBuildable }
+public enum PlaceResult { Ok, NoSupport, TooHigh, Obstructed, InvalidGround, NotBuildable, OutsidePlain }
 
 /// <summary>
 /// Modular building for Pig players: a build menu (B), a green/red ghost preview, rotation, optional snapping, and
@@ -30,6 +30,9 @@ public class BuildSystem : NetworkBehaviour
     [SerializeField] private Key rotateKey = Key.R;
     [SerializeField] private Key rotateBackKey = Key.T;
     [SerializeField] private Key snapToggleKey = Key.G;
+    [Tooltip("Build menu: switch the material tab (Hay, Wood, Stone). Also works while placing a piece.")]
+    [SerializeField] private Key tabLeftKey = Key.LeftArrow;
+    [SerializeField] private Key tabRightKey = Key.RightArrow;
     [Tooltip("Rotation step with snapping OFF.")]
     [SerializeField] private float rotateStep = 15f;
 
@@ -59,6 +62,8 @@ public class BuildSystem : NetworkBehaviour
     [SerializeField] private float serverDistanceTolerance = 3f;
     [Tooltip("Structures must stay inside +/- this distance from the centre (the ground is 100 x 100).")]
     [SerializeField] private float halfExtent = 48f;
+    [Tooltip("Building is only allowed on the open plain inside the ring of trees (ForestZone clearing radius), minus this margin.")]
+    [SerializeField] private float plainMargin = 0.5f;
     [SerializeField] private float placeCooldown = 0.4f;
 
     private PlayerCharacter character;
@@ -83,6 +88,11 @@ public class BuildSystem : NetworkBehaviour
     private string message = "";
     private float messageUntil;
     private bool wasMenuKey, wasRotate, wasRotateBack, wasSnap, wasLmb, wasRmb;
+    private bool wasTabLeft, wasTabRight;
+    private static readonly BuildCatalog.PartMaterial[] tabOrder = { BuildCatalog.PartMaterial.Hay, BuildCatalog.PartMaterial.Wood, BuildCatalog.PartMaterial.Stone };
+    private int tab = 1;   // 0 hay, 1 wood, 2 stone
+    private ForestZone forestZone;
+    public BuildCatalog.PartMaterial SelectedMaterial => tabOrder[tab];
 
     // server state
     private float lastPlaceTime = -999f;
@@ -150,6 +160,12 @@ public class BuildSystem : NetworkBehaviour
         bool snapPressed = snapHeld && !wasSnap, lmbPressed = lmb && !wasLmb, rmbPressed = rmb && !wasRmb;
         wasMenuKey = menuKeyHeld; wasRotate = rotateHeld; wasRotateBack = rotateBackHeld; wasSnap = snapHeld; wasLmb = lmb; wasRmb = rmb;
 
+        bool tabLeftHeld = kb != null && kb[tabLeftKey].isPressed, tabRightHeld = kb != null && kb[tabRightKey].isPressed;
+        bool tabLeftPressed = tabLeftHeld && !wasTabLeft, tabRightPressed = tabRightHeld && !wasTabRight;
+        wasTabLeft = tabLeftHeld; wasTabRight = tabRightHeld;
+        if ((menuOpen || selected >= 0) && (tabLeftPressed || tabRightPressed))
+            tab = (tab + (tabRightPressed ? 1 : 2)) % 3;
+
         if (snapPressed) { snapping = !snapping; Say("SNAPPING: " + (snapping ? "ON" : "OFF")); }
 
         if (menuPressed)
@@ -174,7 +190,7 @@ public class BuildSystem : NetworkBehaviour
         if (lmbPressed)
         {
             if (!ghostValid) { Say(string.IsNullOrEmpty(ghostReason) ? "OBSTRUCTED" : ghostReason); return; }
-            PlaceRpc(selected, ghostPosition, ghostAppliedYaw);
+            PlaceRpc(selected, (byte)SelectedMaterial, ghostPosition, ghostAppliedYaw);
         }
     }
 
@@ -259,7 +275,8 @@ public class BuildSystem : NetworkBehaviour
         ghostAppliedYaw = yaw;
 
         var item = catalog.items[selected];
-        bool affordable = inventory == null || inventory.CanAfford(item.wood, item.stone, item.hay);
+        item.CostFor(SelectedMaterial, out int cw, out int cs, out int ch);
+        bool affordable = inventory == null || inventory.CanAfford(cw, cs, ch);
         ghostValid = ghostResult == PlaceResult.Ok && affordable;
         ghostReason = ghostResult != PlaceResult.Ok ? ReasonText(ghostResult) : (!affordable ? "NOT ENOUGH RESOURCES" : "");
 
@@ -277,6 +294,7 @@ public class BuildSystem : NetworkBehaviour
             case PlaceResult.Obstructed: return "OBSTRUCTED";
             case PlaceResult.InvalidGround: return "INVALID GROUND";
             case PlaceResult.NotBuildable: return "NOT AVAILABLE";
+            case PlaceResult.OutsidePlain: return "BUILD ONLY ON THE PLAIN";
             default: return "";
         }
     }
@@ -389,6 +407,12 @@ public class BuildSystem : NetworkBehaviour
         var rotation = Quaternion.Euler(0f, yaw, 0f);
         float reach = 0.5f * Mathf.Sqrt(localSize.x * localSize.x + localSize.z * localSize.z);
         if (Mathf.Abs(desired.x) + reach > halfExtent || Mathf.Abs(desired.z) + reach > halfExtent) { return PlaceResult.InvalidGround; }
+        if (forestZone == null) forestZone = FindAnyObjectByType<ForestZone>();
+        if (forestZone != null)
+        {
+            var c = forestZone.Center;
+            if (new Vector2(desired.x - c.x, desired.z - c.y).magnitude + reach > forestZone.InnerRadius - plainMargin) return PlaceResult.OutsidePlain;
+        }
 
         var pieces = FindObjectsByType<BuildingPiece>();
         var half2 = new Vector2(localSize.x * 0.5f, localSize.z * 0.5f);
@@ -537,8 +561,10 @@ public class BuildSystem : NetworkBehaviour
     // ------------------------------------------------------------------ server
 
     [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
-    private void PlaceRpc(int index, Vector3 desired, float yaw)
+    private void PlaceRpc(int index, byte materialIndex, Vector3 desired, float yaw)
     {
+        if (materialIndex > 2) return;
+        var mat = (BuildCatalog.PartMaterial)materialIndex;
         if (!CanBuild) { PlaceResultRpc(3); return; }
         if (catalog == null || buildingPrefab == null || index < 0 || index >= catalog.items.Length) return;
         if (float.IsNaN(yaw) || float.IsInfinity(yaw) || float.IsNaN(desired.x) || float.IsNaN(desired.z)) return;
@@ -550,7 +576,8 @@ public class BuildSystem : NetworkBehaviour
 
         var item = catalog.items[index];
         if (!item.buildable) { PlaceResultRpc(8); return; }
-        if (inventory == null || !inventory.CanAfford(item.wood, item.stone, item.hay)) { PlaceResultRpc(1); return; }
+        item.CostFor(mat, out int costWood, out int costStone, out int costHay);
+        if (inventory == null || !inventory.CanAfford(costWood, costStone, costHay)) { PlaceResultRpc(1); return; }
 
         Physics.SyncTransforms();   // make sure every collider (players, earlier structures) is where it really is
         yaw = Mathf.Repeat(yaw, 360f);
@@ -560,16 +587,16 @@ public class BuildSystem : NetworkBehaviour
         var result = Evaluate(index, desired, yaw, out Vector3 position, out int level);
         if (result != PlaceResult.Ok)
         {
-            PlaceResultRpc(result == PlaceResult.NoSupport ? 5 : result == PlaceResult.TooHigh ? 6 : result == PlaceResult.InvalidGround ? 7 : result == PlaceResult.NotBuildable ? 8 : 2);
+            PlaceResultRpc(result == PlaceResult.NoSupport ? 5 : result == PlaceResult.TooHigh ? 6 : result == PlaceResult.InvalidGround ? 7 : result == PlaceResult.NotBuildable ? 8 : result == PlaceResult.OutsidePlain ? 9 : 2);
             return;
         }
 
         // Pay first (atomically), then spawn; if spawning fails the payment is returned.
-        if (!inventory.ServerTrySpend(item.wood, item.stone, item.hay)) { PlaceResultRpc(1); return; }
+        if (!inventory.ServerTrySpend(costWood, costStone, costHay)) { PlaceResultRpc(1); return; }
         try
         {
             var instance = Instantiate(buildingPrefab, position, Quaternion.Euler(0f, yaw, 0f));
-            instance.GetComponent<BuildingPiece>().ServerSetup(index, level, OwnerClientId);   // the builder owns the piece (only they can repair it)
+            instance.GetComponent<BuildingPiece>().ServerSetup(index, level, OwnerClientId, mat);   // the builder owns the piece (only they can repair it)
             instance.GetComponent<NetworkObject>().Spawn();
 
             // A Foundation clears the small pickups under it (the grass is cleared by the piece itself on every peer).
@@ -583,7 +610,7 @@ public class BuildSystem : NetworkBehaviour
         }
         catch (System.Exception e)
         {
-            inventory.ServerRefund(item.wood, item.stone, item.hay);
+            inventory.ServerRefund(costWood, costStone, costHay);
             Debug.LogError("BuildSystem: spawning failed, cost refunded: " + e.Message);
             PlaceResultRpc(2);
             return;
@@ -604,6 +631,7 @@ public class BuildSystem : NetworkBehaviour
             case 5: Say("NO SUPPORT"); break;
             case 6: Say("TOO HIGH"); break;
             case 7: Say("INVALID GROUND"); break;
+            case 9: Say("BUILD ONLY ON THE PLAIN"); break;
             default: Say("NOT AVAILABLE"); break;
         }
     }
@@ -623,7 +651,8 @@ public class BuildSystem : NetworkBehaviour
             for (int i = 0; i < catalog.items.Length; i++) if (catalog.items[i].buildable) listed.Add(i);
 
             float w = 400f * scale, rowH = 62f * scale, pad = 12f * scale;
-            float h = pad * 3f + 56f * scale + rowH * listed.Count + 26f * scale;
+            float tabsH = 40f * scale;
+            float h = pad * 3f + 56f * scale + tabsH + rowH * listed.Count + 26f * scale;
             var box = new Rect(24f * scale, (Screen.height - h) * 0.5f, w, h);
             GUI.Box(box, "BUILD   (B to close)");
             string have = inventory == null ? "" : inventory.Creative
@@ -631,13 +660,25 @@ public class BuildSystem : NetworkBehaviour
                 : "You have:  Wood " + inventory.Wood + "   Stone " + inventory.Stone + "   Hay " + inventory.Hay;
             GUI.Label(new Rect(box.x + pad, box.y + 24f * scale, w - pad * 2f, 22f * scale), have);
             GUI.Label(new Rect(box.x + pad, box.y + 44f * scale, w - pad * 2f, 22f * scale), "SNAPPING: " + (snapping ? "ON" : "OFF") + "   (" + snapToggleKey + " to toggle)");
+            // material tabs: Hay | Wood | Stone  (left / right arrows, or click)
+            string[] tabNames = { "HAY", "WOOD", "STONE" };
+            float tabW = (w - pad * 2f - 8f * scale) / 3f;
+            for (int t = 0; t < 3; t++)
+            {
+                var tr = new Rect(box.x + pad + t * (tabW + 4f * scale), box.y + 70f * scale, tabW, tabsH - 4f * scale);
+                var prevc = GUI.color; GUI.color = t == tab ? new Color(1f, 0.92f, 0.4f) : Color.white;
+                if (GUI.Button(tr, (t == tab ? "< " + tabNames[t] + " >" : tabNames[t]))) tab = t;
+                GUI.color = prevc;
+            }
+            GUI.Label(new Rect(box.x + pad, box.y + 70f * scale + tabsH - 2f * scale, w - pad * 2f, 20f * scale), "Material: LEFT / RIGHT arrow keys");
             for (int r = 0; r < listed.Count; r++)
             {
                 var item = catalog.items[listed[r]];
-                bool ok = inventory != null && inventory.CanAfford(item.wood, item.stone, item.hay);
-                var rect = new Rect(box.x + pad, box.y + 72f * scale + r * (rowH + 4f * scale), w - pad * 2f, rowH);
+                item.CostFor(SelectedMaterial, out int cw0, out int cs0, out int ch0);
+                bool ok = inventory != null && inventory.CanAfford(cw0, cs0, ch0);
+                var rect = new Rect(box.x + pad, box.y + 72f * scale + tabsH + 14f * scale + r * (rowH + 4f * scale), w - pad * 2f, rowH);
                 var prev = GUI.color; GUI.color = ok ? Color.white : new Color(1f, 0.6f, 0.6f);
-                if (GUI.Button(rect, item.displayName + "\nCost: " + catalog.CostText(item) + (ok ? "" : "   (NOT ENOUGH RESOURCES)")) && ok) SelectItem(listed[r]);
+                if (GUI.Button(rect, item.displayName + "\nCost: " + catalog.CostText(item, SelectedMaterial) + "   |   HP " + item.HealthFor(SelectedMaterial) + (ok ? "" : "   (NOT ENOUGH RESOURCES)")) && ok) SelectItem(listed[r]);
                 GUI.color = prev;
             }
         }
@@ -647,9 +688,9 @@ public class BuildSystem : NetworkBehaviour
             var item = catalog.items[selected];
             var style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(18f * scale) };
             style.normal.textColor = Color.white;
-            string line1 = item.displayName + "   |   Cost: " + catalog.CostText(item) + "   |   SNAPPING: " + (snapping ? "ON" : "OFF") + " [" + snapToggleKey + "]";
+            string line1 = item.displayName + " (" + SelectedMaterial.ToString().ToUpper() + ")   |   Cost: " + catalog.CostText(item, SelectedMaterial) + "   |   SNAPPING: " + (snapping ? "ON" : "OFF") + " [" + snapToggleKey + "]";
             GUI.Label(new Rect(0, Screen.height - 118f * scale, Screen.width, 28f * scale), line1, style);
-            string line2 = "[LMB] Place    [" + rotateKey + "/" + rotateBackKey + "] Rotate    [RMB / " + menuKey + " / Esc] Cancel";
+            string line2 = "[LMB] Place    [Left/Right] Material    [" + rotateKey + "/" + rotateBackKey + "] Rotate    [RMB / " + menuKey + " / Esc] Cancel";
             GUI.Label(new Rect(0, Screen.height - 92f * scale, Screen.width, 28f * scale), line2, style);
             if (!string.IsNullOrEmpty(ghostReason))
             {

@@ -91,6 +91,43 @@ public class MatchState : NetworkBehaviour
         phase.Value = (byte)MatchPhase.Over;
     }
 
+    // ------------------------------------------------------------------ restart (host only)
+
+    private bool restarting;
+
+    /// <summary>
+    /// Host only: starts a fresh match for everybody without anyone reconnecting. The server reloads the scene
+    /// (netcode removes every dynamic object: buildings, apples, ...; in-scene objects spawn again with their starting state and
+    /// the resource layout gets a new seed), then every player object is replaced by a new one, so characters, health,
+    /// hunger and inventory all start over and everyone sees the character-selection screen again.
+    /// </summary>
+    public void RequestRestart()
+    {
+        if (!IsServer || restarting) return;
+        restarting = true;
+
+        var nm = NetworkManager;
+        void OnLoaded(string sceneName, UnityEngine.SceneManagement.LoadSceneMode mode, System.Collections.Generic.List<ulong> completed, System.Collections.Generic.List<ulong> timedOut)
+        {
+            nm.SceneManager.OnLoadEventCompleted -= OnLoaded;
+            var prefab = nm.NetworkConfig.PlayerPrefab;
+            foreach (var client in new System.Collections.Generic.List<Unity.Netcode.NetworkClient>(nm.ConnectedClientsList))
+            {
+                if (client.PlayerObject != null) client.PlayerObject.Despawn(true);
+                var instance = Instantiate(prefab);
+                instance.GetComponent<NetworkObject>().SpawnAsPlayerObject(client.ClientId, true);
+            }
+        }
+        nm.SceneManager.OnLoadEventCompleted += OnLoaded;
+        var status = nm.SceneManager.LoadScene(UnityEngine.SceneManagement.SceneManager.GetActiveScene().name, UnityEngine.SceneManagement.LoadSceneMode.Single);
+        if (status != SceneEventProgressStatus.Started)
+        {
+            nm.SceneManager.OnLoadEventCompleted -= OnLoaded;
+            restarting = false;
+            Debug.LogWarning("MatchState: restart could not start (" + status + ").");
+        }
+    }
+
     // ------------------------------------------------------------------ result screen
 
     private void OnGUI()
@@ -123,7 +160,20 @@ public class MatchState : NetworkBehaviour
         if (buttonStyle == null) buttonStyle = new GUIStyle(GUI.skin.button) { fontStyle = FontStyle.Bold };
         buttonStyle.fontSize = Mathf.RoundToInt(24f * scale);
         float w = 300f * scale, h = 64f * scale;
-        if (GUI.Button(new Rect((Screen.width - w) * 0.5f, Screen.height * 0.55f, w, h), NetworkManager.IsHost ? "CLOSE SESSION" : "DISCONNECT", buttonStyle))
+        float y = Screen.height * 0.55f;
+        if (NetworkManager.IsServer)
+        {
+            if (GUI.Button(new Rect((Screen.width - w) * 0.5f, y, w, h), restarting ? "STARTING..." : "PLAY AGAIN", buttonStyle) && !restarting)
+                RequestRestart();
+            y += h + 14f * scale;
+        }
+        else
+        {
+            subStyle.normal.textColor = new Color(1f, 1f, 1f, 0.8f);
+            GUI.Label(new Rect(0, y, Screen.width, 40f * scale), "Waiting for the host to start a new match...", subStyle);
+            y += 60f * scale;
+        }
+        if (GUI.Button(new Rect((Screen.width - w) * 0.5f, y, w, h), NetworkManager.IsHost ? "CLOSE SESSION" : "DISCONNECT", buttonStyle))
         {
             if (menu == null) menu = FindAnyObjectByType<NetworkMenu>();
             if (menu != null) menu.Disconnect();

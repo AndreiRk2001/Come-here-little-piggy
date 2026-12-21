@@ -58,8 +58,12 @@ public class DayNightCycle : NetworkBehaviour
     [SerializeField] private Light sun;
     [Tooltip("Length of the dusk/dawn blend, centred on each phase change.")]
     [SerializeField] private float transitionSeconds = 30f;
-    [Tooltip("The light starts to fade this many seconds before the night begins (matches the heartbeat).")]
-    [SerializeField] private float duskSeconds = 30f;
+    [Tooltip("SUNSET: the light fades and turns warm during this many seconds before the night begins (the heartbeat uses the same last seconds).")]
+    [SerializeField] private float sunsetSeconds = 15f;
+    [SerializeField] private Color sunsetSunColor = new Color(1f, 0.5f, 0.2f);
+    [SerializeField] private Color sunsetSkyTint = new Color(1f, 0.45f, 0.25f);
+    [Tooltip("How strongly the warm colours replace the normal ones at the middle of the sunset.")]
+    [SerializeField, Range(0f, 1f)] private float sunsetStrength = 0.85f;
     [Tooltip("After a skip the light slides to the new value in about this long (0 = instantly).")]
     [SerializeField] private float lightingCatchUpSeconds = 1.5f;
     [SerializeField] private Color nightSunColor = new Color(0.35f, 0.45f, 0.85f);
@@ -81,6 +85,10 @@ public class DayNightCycle : NetworkBehaviour
     private Material skyInstance; private Material skyOriginal; private Color daySkyTint; private float daySkyExposure;
     private bool hasSkyTint, hasExposure;
     private float shownDaylight = -1f;
+    [Header("Banner")]
+    [Tooltip("How long the DAY N / NIGHT N banner stays on screen when a phase begins.")]
+    [SerializeField] private float bannerSeconds = 4f;
+    private int bannerIndex = -1; private float bannerUntil;
     private bool lightingCaptured;
 
     private float nextWolfCheck;
@@ -212,7 +220,7 @@ public class DayNightCycle : NetworkBehaviour
         if (!IsServer || !IsReady || !SenderIsCreative(rpcParams.Receive.SenderClientId)) return;
         var s = state.Value;
         if (s.index != expectedIndex || s.phase != (byte)CyclePhase.Day) return;
-        const float last = 30f;
+        const float last = 20f;
         if (s.startTime + s.duration - NetworkManager.ServerTime.Time <= last) return;   // already there
         s.startTime = NetworkManager.ServerTime.Time - (s.duration - last);
         state.Value = s;
@@ -325,6 +333,30 @@ public class DayNightCycle : NetworkBehaviour
     private static float Smooth(float x) { x = Mathf.Clamp01(x); return x * x * (3f - 2f * x); }
 
     /// <summary>1 = full day, 0 = full night. The blend is centred on each phase change and lasts transitionSeconds.</summary>
+    /// <summary>Like Daylight but without the evening fade: 1 for the whole day after the dawn. The fog follows this and vanishes on its own schedule.</summary>
+    public float DaylightIgnoringSunset
+    {
+        get
+        {
+            if (!IsReady) return 1f;
+            var s = state.Value;
+            float elapsed = Mathf.Max(0f, (float)(NetworkManager.ServerTime.Time - s.startTime));
+            float t = Mathf.Max(0.01f, transitionSeconds), half = t * 0.5f;
+            if (s.phase == (byte)CyclePhase.Day) return Smooth((elapsed + half) / t);
+            return Smooth((half - Mathf.Max(0f, s.duration - elapsed)) / t);
+        }
+    }
+
+    /// <summary>0..1, peaks in the middle of the sunset (the last sunsetSeconds of the day), 0 otherwise.</summary>
+    private float SunsetAmount()
+    {
+        var s = state.Value;
+        if (s.phase != (byte)CyclePhase.Day) return 0f;
+        float elapsed = Mathf.Max(0f, (float)(NetworkManager.ServerTime.Time - s.startTime));
+        float x = 1f - Mathf.Clamp01(Mathf.Max(0f, s.duration - elapsed) / Mathf.Max(0.01f, sunsetSeconds));
+        return x <= 0f ? 0f : Mathf.Sin(x * Mathf.PI);
+    }
+
     private float TargetDaylight()
     {
         var s = state.Value;
@@ -335,7 +367,7 @@ public class DayNightCycle : NetworkBehaviour
         // DUSK: the light fades during the LAST duskSeconds of the day and is fully dark exactly when the night begins.
         // DAWN: the blend is still centred on the start of the day (half before, half after).
         if (s.phase == (byte)CyclePhase.Day)
-            return Mathf.Min(Smooth((elapsed + half) / t), Smooth(remaining / Mathf.Max(0.01f, duskSeconds)));
+            return Mathf.Min(Smooth((elapsed + half) / t), Smooth(remaining / Mathf.Max(0.01f, sunsetSeconds)));
         return Smooth((half - remaining) / t);
     }
 
@@ -348,10 +380,11 @@ public class DayNightCycle : NetworkBehaviour
         if (shownDaylight < 0f || lightingCatchUpSeconds <= 0f) shownDaylight = target;
         else shownDaylight = Mathf.MoveTowards(shownDaylight, target, Time.deltaTime / lightingCatchUpSeconds);
         float d = shownDaylight;
+        float sunset = SunsetAmount();
 
         if (sun != null)
         {
-            sun.color = Color.Lerp(nightSunColor, dayColor, d);
+            sun.color = Color.Lerp(Color.Lerp(nightSunColor, dayColor, d), sunsetSunColor, sunset * sunsetStrength);
             sun.intensity = Mathf.Lerp(nightSunIntensity, dayIntensity, d);
             sun.transform.rotation = Quaternion.Slerp(nightRotation, dayRotation, d);
         }
@@ -361,7 +394,7 @@ public class DayNightCycle : NetworkBehaviour
         {
             if (skyInstance == null) { skyInstance = new Material(skyOriginal) { hideFlags = HideFlags.DontSave }; RenderSettings.skybox = skyInstance; }
             if (hasExposure) skyInstance.SetFloat("_Exposure", Mathf.Lerp(nightSkyExposure, daySkyExposure, d));
-            if (hasSkyTint) skyInstance.SetColor("_SkyTint", Color.Lerp(nightSkyTint, daySkyTint, d));
+            if (hasSkyTint) skyInstance.SetColor("_SkyTint", Color.Lerp(Color.Lerp(nightSkyTint, daySkyTint, d), sunsetSkyTint, sunset * sunsetStrength));
         }
     }
 
@@ -388,6 +421,22 @@ public class DayNightCycle : NetworkBehaviour
         DrawOutlined(new Rect(0f, y, Screen.width, 28f * hudScale * scale), day ? "DAY" : "NIGHT", phaseStyle, day ? new Color(1f, 0.9f, 0.4f) : new Color(0.6f, 0.7f, 1f));
         DrawOutlined(new Rect(0f, y + 26f * hudScale * scale, Screen.width, 54f * hudScale * scale), Format(Remaining), timerStyle, Color.white);
 
+        // Start-of-phase banner: "DAY 3" / "NIGHT 3" with a one-line reminder, fading out.
+        if (PhaseIndex != bannerIndex) { bannerIndex = PhaseIndex; bannerUntil = Time.unscaledTime + bannerSeconds; }
+        float left = bannerUntil - Time.unscaledTime;
+        if (left > 0f)
+        {
+            float a = Mathf.Clamp01(left / 1f);   // fades during the last second
+            var big = new GUIStyle(timerStyle) { fontSize = Mathf.RoundToInt(64f * scale) };
+            var small = new GUIStyle(phaseStyle) { fontSize = Mathf.RoundToInt(24f * scale) };
+            int number = PhaseIndex / 2 + 1;
+            string head = day ? "DAY " + number : "NIGHT " + number;
+            string sub = day ? "Gather, build and eat. Be inside before the night." : "The Wolf hunts. Survive until the morning.";
+            var tint = day ? new Color(1f, 0.9f, 0.4f, a) : new Color(0.6f, 0.7f, 1f, a);
+            DrawOutlined(new Rect(0f, Screen.height * 0.18f, Screen.width, 80f * scale), head, big, tint);
+            DrawOutlined(new Rect(0f, Screen.height * 0.18f + 78f * scale, Screen.width, 36f * scale), sub, small, new Color(1f, 1f, 1f, a));
+        }
+
         // Creative Mode testing tools, top-left under the FPS / players text
         var local = NetworkManager != null && NetworkManager.LocalClient != null ? NetworkManager.LocalClient.PlayerObject : null;
         if (local != null && local.TryGetComponent(out Inventory inv) && inv.Creative)
@@ -395,13 +444,13 @@ public class DayNightCycle : NetworkBehaviour
             float w = 150f * scale, h = 34f * scale, x = 12f * scale, top = 78f * scale;
             if (GUI.Button(new Rect(x, top, w, h), "SKIP DAY")) RequestSkip(true);
             if (GUI.Button(new Rect(x, top + h + 6f * scale, w, h), "SKIP NIGHT")) RequestSkip(false);
-            if (day && GUI.Button(new Rect(x, top + 2f * (h + 6f * scale), w, h), "LAST 30 s")) RequestLastSeconds();
+            if (day && GUI.Button(new Rect(x, top + 2f * (h + 6f * scale), w, h), "LAST 20 s")) RequestLastSeconds();
         }
     }
 
     private static void DrawOutlined(Rect rect, string text, GUIStyle style, Color color)
     {
-        style.normal.textColor = Color.black;
+        style.normal.textColor = new Color(0f, 0f, 0f, color.a);
         foreach (var o in new[] { new Vector2(1.5f, 1.5f), new Vector2(-1.5f, 1.5f), new Vector2(1.5f, -1.5f), new Vector2(-1.5f, -1.5f) })
             GUI.Label(new Rect(rect.x + o.x, rect.y + o.y, rect.width, rect.height), text, style);
         style.normal.textColor = color;

@@ -113,9 +113,10 @@ public class PlayerInteractor : NetworkBehaviour
     /// <summary>Half of a cost, rounded UP (4 -> 2, 6 -> 3, 5 -> 3, 1 -> 1, 0 -> 0).</summary>
     public static int HalfRoundedUp(int cost) => cost <= 0 ? 0 : (cost + 1) / 2;
 
-    public static void RepairCost(BuildCatalog.Item item, out int wood, out int stone, out int hay)
+    public static void RepairCost(BuildingPiece piece, out int wood, out int stone, out int hay)
     {
-        wood = HalfRoundedUp(item.wood); stone = HalfRoundedUp(item.stone); hay = HalfRoundedUp(item.hay);
+        piece.ItemData.CostFor(piece.PieceMaterial, out int w0, out int s0, out int h0);
+        wood = HalfRoundedUp(w0); stone = HalfRoundedUp(s0); hay = HalfRoundedUp(h0);
     }
 
     // ------------------------------------------------------------------ owner
@@ -193,7 +194,7 @@ public class PlayerInteractor : NetworkBehaviour
     private bool Affordable(BuildingPiece piece)
     {
         if (inventory == null || piece.ItemData == null) return false;
-        RepairCost(piece.ItemData, out int w, out int s, out int h);
+        RepairCost(piece, out int w, out int s, out int h);
         return inventory.CanAfford(w, s, h);
     }
 
@@ -274,7 +275,7 @@ public class PlayerInteractor : NetworkBehaviour
     public bool ServerRepair(BuildingPiece piece)
     {
         if (inventory == null || piece == null || piece.ItemData == null) return false;
-        RepairCost(piece.ItemData, out int w, out int s, out int h);
+        RepairCost(piece, out int w, out int s, out int h);
         if (!inventory.CanAfford(w, s, h)) return false;       // check first ...
         if (!piece.ServerRepairToFull()) return false;          // ... repair (false if already full: a second request charges nothing) ...
         inventory.ServerTrySpend(w, s, h);                      // ... and only then pay, in the same server step
@@ -306,7 +307,7 @@ public class PlayerInteractor : NetworkBehaviour
         if (!CanAct) { /* the Wolf only sees the bar: no repair / eat prompts */ }
         else if (lookPiece != null && lookPiece.IsDamaged && lookPiece.BuilderClientId == OwnerClientId && lookDistance <= repairRange)
         {
-            RepairCost(lookPiece.ItemData, out int w, out int s, out int h);
+            RepairCost(lookPiece, out int w, out int s, out int h);
             string cost = (w > 0 ? "Wood " + w + "  " : "") + (s > 0 ? "Stone " + s + "  " : "") + (h > 0 ? "Hay " + h : "");
             bool ok = Affordable(lookPiece);
             prompt = ok ? "HOLD R TO REPAIR  (" + cost.Trim() + ")" : "NOT ENOUGH RESOURCES TO REPAIR  (" + cost.Trim() + ")";

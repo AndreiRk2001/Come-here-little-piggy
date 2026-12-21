@@ -453,6 +453,7 @@ MonoBehaviour:
   driftSpeed: 0.015
   visibleAbove: 0.75
   goneBelow: 0.4125
+  fadeOutSeconds: 5
   seed: 4242
 --- !u!4 &292401008
 Transform:
@@ -781,6 +782,8 @@ MonoBehaviour:
   interactDistance: 3
   smallGatherSeconds: 1
   largeGatherSeconds: 7
+  hayTimeFactor: 0.6
+  stoneTimeFactor: 1.5
   pebbleBuffFactor: 0.5
   rockBuffedSeconds: 5
   serverDistanceTolerance: 1.8
@@ -994,6 +997,7 @@ GameObject:
   - component: {fileID: 1878964731}
   - component: {fileID: 1878964732}
   - component: {fileID: 1878964733}
+  - component: {fileID: 1878964734}
   m_Layer: 0
   m_Name: DayNightCycle
   m_TagString: Untagged
@@ -1068,7 +1072,10 @@ MonoBehaviour:
   wolfViolationTolerance: 1.5
   sun: {fileID: 275718902}
   transitionSeconds: 30
-  duskSeconds: 30
+  sunsetSeconds: 15
+  sunsetSunColor: {r: 1, g: 0.5, b: 0.2, a: 1}
+  sunsetSkyTint: {r: 1, g: 0.45, b: 0.25, a: 1}
+  sunsetStrength: 0.85
   lightingCatchUpSeconds: 1.5
   nightSunColor: {r: 0.35, g: 0.45, b: 0.85, a: 1}
   nightSunIntensity: 0.12
@@ -1077,6 +1084,7 @@ MonoBehaviour:
   nightSkyExposure: 0.12
   nightSkyTint: {r: 0.12, g: 0.15, b: 0.3, a: 1}
   timerScreenY: 0.06
+  bannerSeconds: 4
 --- !u!114 &1878964732
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1106,11 +1114,29 @@ MonoBehaviour:
   dayAmbience: {fileID: 8300000, guid: e08c211461bc42b418a9465957e17d79, type: 3}
   ambienceVolume: 0.5
   heartbeat: {fileID: 8300000, guid: 65dc433ae466979469db9ed87fcbb86e, type: 3}
-  heartbeatSeconds: 30
+  heartbeatLastSeconds: 15
   heartbeatStartVolume: 0.6
   heartbeatEndVolume: 1
   ambienceDuck: 0.25
   fadePerSecond: 1
+--- !u!114 &1878964734
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1878964728}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 5757ce674b9cf02409e8f425bd69a6e8, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::SquirrelManager
+  ShowTopMostFoldoutHeaderGroup: 1
+  squirrelPrefab: {fileID: 954147295229248572, guid: 98f2944d00efb964ba7da0d21aa92c6a, type: 3}
+  squirrelCount: 6
+  respawnSeconds: 15
+  buffPerSquirrel: 0.05
+  maxStacks: 3
 --- !u!1 &1967714764
 GameObject:
   m_ObjectHideFlags: 0

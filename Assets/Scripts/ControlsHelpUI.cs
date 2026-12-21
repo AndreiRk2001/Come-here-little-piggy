@@ -17,6 +17,11 @@ public class ControlsHelpUI : NetworkBehaviour
     private bool open;
     private GUIStyle buttonStyle, titleStyle, headStyle, keyStyle, textStyle;
     private Vector2 scroll;
+    [Header("First-minute hint")]
+    [Tooltip("After choosing a character, an arrow points at the ? button for this many seconds (or until the controls are opened).")]
+    [SerializeField] private float hintSeconds = 30f;
+    private float hintStart = -1f;
+    private bool hintDone;
 
     public bool IsOpen => open;
     public void SetOpen(bool value) => open = value;
@@ -47,6 +52,23 @@ public class ControlsHelpUI : NetworkBehaviour
         GUI.color = new Color(1f, 1f, 1f, buttonOpacity);
         if (GUI.Button(button, open ? "x" : "?", buttonStyle)) open = !open;
         GUI.color = previous;
+
+        if (open) hintDone = true;
+        if (!hintDone)
+        {
+            if (hintStart < 0f) hintStart = Time.unscaledTime;
+            float age = Time.unscaledTime - hintStart;
+            if (age > hintSeconds) hintDone = true;
+            else
+            {
+                float bob = Mathf.Sin(Time.unscaledTime * 6f) * 6f * scale;
+                var hs = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(20f * scale), alignment = TextAnchor.MiddleLeft };
+                string t = "<--  CONTROLS: press Esc to free the mouse, then click  ?";
+                var r = new Rect(button.xMax + 8f * scale + bob, button.y - 4f * scale, 700f * scale, button.height + 8f * scale);
+                hs.normal.textColor = Color.black; GUI.Label(new Rect(r.x + 1.5f, r.y + 1.5f, r.width, r.height), t, hs);
+                hs.normal.textColor = new Color(1f, 0.9f, 0.4f); GUI.Label(r, t, hs);
+            }
+        }
 
         if (!open) return;
 

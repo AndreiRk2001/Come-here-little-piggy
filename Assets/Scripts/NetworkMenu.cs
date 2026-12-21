@@ -45,7 +45,8 @@ public class NetworkMenu : MonoBehaviour
         nm.OnServerStopped += OnNetworkStopped;
 
 #if UNITY_EDITOR
-        if (autoStartInEditor) StartCoroutine(AutoStart(nm));
+        // not when the scene was reloaded for a new match: the session is already running
+        if (autoStartInEditor && !nm.IsListening) StartCoroutine(AutoStart(nm));
 #endif
     }
 
@@ -87,8 +88,49 @@ public class NetworkMenu : MonoBehaviour
         nm.Shutdown(); // deferred: completes on the next network update, then OnNetworkStopped fires
     }
 
+    // ---------------------------------------------------------------- online (Unity Relay)
+
+    private string joinCode = "";
+    private string hostCode = "";
+    private bool busy;
+
+    private async void HostOnline(NetworkManager nm)
+    {
+        busy = true; statusMessage = ""; requestedDisconnect = false; hostCode = "";
+        try
+        {
+            hostCode = await RelayConnector.PrepareHost(nm, maxPlayers);
+            nm.StartHost();
+        }
+        catch (System.Exception e)
+        {
+            hostCode = "";
+            statusMessage = "Could not host online: " + e.Message;
+            Debug.LogWarning("NetworkMenu: online host failed: " + e);
+        }
+        busy = false;
+    }
+
+    private async void JoinOnline(NetworkManager nm)
+    {
+        if (string.IsNullOrWhiteSpace(joinCode)) { statusMessage = "Type the join code first."; return; }
+        busy = true; statusMessage = ""; requestedDisconnect = false; hostCode = "";
+        try
+        {
+            await RelayConnector.PrepareClient(nm, joinCode);
+            nm.StartClient();
+        }
+        catch (System.Exception e)
+        {
+            statusMessage = "Could not join: " + e.Message;
+            Debug.LogWarning("NetworkMenu: online join failed: " + e);
+        }
+        busy = false;
+    }
+
     private void OnNetworkStopped(bool wasHost)
     {
+        hostCode = "";
         // Back to the Host/Join menu: give the mouse back and reset the disconnect state.
         Cursor.lockState = CursorLockMode.None;
         Cursor.visible = true;
@@ -112,17 +154,38 @@ public class NetworkMenu : MonoBehaviour
 
         GUI.depth = -10; // draw above the character-selection overlay
 
-        const float x = 11f, y = 50f, w = 180f, h = 32f;
+        const float x = 11f, w = 180f, h = 32f;
+        float y = 50f;
         bool connected = nm.IsClient || nm.IsServer;
 
         // ---- Main menu (not connected) ----
         if (!connected && !nm.ShutdownInProgress)
         {
             isDisconnecting = false; // safety net: nothing is running any more
-            if (GUI.Button(new Rect(x, y, w, h), "Host")) { statusMessage = ""; requestedDisconnect = false; nm.StartHost(); }
-            if (GUI.Button(new Rect(x, y + h + 6f, w, h), "Join (127.0.0.1)")) { statusMessage = ""; requestedDisconnect = false; nm.StartClient(); }
+            if (busy)
+            {
+                GUI.Label(new Rect(x, y, 320f, 24f), "Connecting...");
+                return;
+            }
+
+            float row = y;
+            if (GUI.Button(new Rect(x, row, w, h), "Host online")) HostOnline(nm);
+            row += h + 6f;
+
+            GUI.Label(new Rect(x, row, 120f, 24f), "Join code:");
+            joinCode = GUI.TextField(new Rect(x + 70f, row, 110f, 24f), joinCode ?? "", 6).ToUpperInvariant();
+            row += 28f;
+            if (GUI.Button(new Rect(x, row, w, h), "Join online")) JoinOnline(nm);
+            row += h + 14f;
+
+            GUI.Label(new Rect(x, row, 320f, 24f), "Same PC / LAN:");
+            row += 22f;
+            if (GUI.Button(new Rect(x, row, w * 0.5f - 3f, 26f), "Host")) { statusMessage = ""; requestedDisconnect = false; RelayConnector.UseLocal(nm); nm.StartHost(); }
+            if (GUI.Button(new Rect(x + w * 0.5f + 3f, row, w * 0.5f - 3f, 26f), "Join 127.0.0.1")) { statusMessage = ""; requestedDisconnect = false; RelayConnector.UseLocal(nm); nm.StartClient(); }
+            row += 32f;
+
             if (!string.IsNullOrEmpty(statusMessage))
-                GUI.Label(new Rect(x, y + 2f * (h + 6f), 320f, 24f), statusMessage);
+                GUI.Label(new Rect(x, row, 420f, 48f), statusMessage);
             return;
         }
 
@@ -137,6 +200,12 @@ public class NetworkMenu : MonoBehaviour
         string role = nm.IsHost ? "Host" : "Client";
         string players = nm.IsServer ? "  -  " + nm.ConnectedClientsIds.Count + "/" + maxPlayers + " players" : "";
         GUI.Label(new Rect(x, y, 320f, 24f), role + players);
+        if (nm.IsHost && !string.IsNullOrEmpty(hostCode))
+        {
+            GUI.Label(new Rect(x, y + 18f, 200f, 24f), "Join code: " + hostCode);
+            if (GUI.Button(new Rect(x + 130f, y + 18f, 50f, 20f), "Copy")) GUIUtility.systemCopyBuffer = hostCode;
+            y += 22f;
+        }
 
         string leaveLabel = nm.IsHost ? "Close session" : "Disconnect";
 
@@ -152,7 +221,7 @@ public class NetworkMenu : MonoBehaviour
         if (paused)
         {
             // Pause menu (Esc)
-            const float pw = 260f, ph = 170f;
+            float pw = 260f, ph = nm.IsServer ? 225f : 170f;
             var box = new Rect((Screen.width - pw) * 0.5f, (Screen.height - ph) * 0.5f, pw, ph);
             GUI.Box(box, "Paused");
             if (GUI.Button(new Rect(box.x + 20f, box.y + 40f, pw - 40f, 40f), "Resume"))
@@ -160,7 +229,15 @@ public class NetworkMenu : MonoBehaviour
                 Cursor.lockState = CursorLockMode.Locked;
                 Cursor.visible = false;
             }
-            if (GUI.Button(new Rect(box.x + 20f, box.y + 95f, pw - 40f, 40f), leaveLabel))
+            float by = box.y + 95f;
+            if (nm.IsServer)
+            {
+                // host only: start a fresh match for everybody (no reconnecting)
+                if (GUI.Button(new Rect(box.x + 20f, by, pw - 40f, 40f), "Restart match") && matchState != null)
+                    matchState.RequestRestart();
+                by += 55f;
+            }
+            if (GUI.Button(new Rect(box.x + 20f, by, pw - 40f, 40f), leaveLabel))
                 Disconnect();
         }
         else if (!chosen)
