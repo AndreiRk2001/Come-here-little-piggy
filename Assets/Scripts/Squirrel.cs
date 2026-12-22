@@ -4,7 +4,7 @@ using UnityEngine;
 /// <summary>
 /// A squirrel (a placeholder cube) running around the forest. The SERVER moves it (its NetworkTransform shows it to
 /// everybody): it wanders between random forest points and runs away from the Wolf when the Wolf comes close. If the Wolf
-/// reaches it, the squirrel is eaten and SquirrelManager gives the Wolf its buff.
+/// SLASHES it (WolfAttack decides that, on the server), the squirrel is eaten and SquirrelManager gives the Wolf its buff.
 /// </summary>
 public class Squirrel : NetworkBehaviour
 {
@@ -12,8 +12,6 @@ public class Squirrel : NetworkBehaviour
     [Tooltip("Slower than the Wolf's sprint (6.25 m/s) so it can be caught, but not by much.")]
     [SerializeField] private float fleeSpeed = 5.2f;
     [SerializeField] private float fleeRadius = 12f;
-    [Tooltip("The Wolf eats the squirrel when it gets this close.")]
-    [SerializeField] private float catchRadius = 1.4f;
     [SerializeField] private float wanderRadius = 14f;
 
     private ForestZone zone;
@@ -36,14 +34,6 @@ public class Squirrel : NetworkBehaviour
             if (p.TryGetComponent(out Health h) && !h.IsAlive) continue;
             var flat = p.transform.position - pos; flat.y = 0f;
             if (flat.magnitude < wolfDist) { wolfDist = flat.magnitude; wolfPos = p.transform.position; }
-        }
-
-        if (wolfDist <= catchRadius)
-        {
-            var manager = FindAnyObjectByType<SquirrelManager>();
-            if (manager != null) manager.ServerEaten(this);
-            else NetworkObject.Despawn(true);
-            return;
         }
 
         Vector3 dir; float speed;

@@ -1,0 +1,236 @@
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+/// <summary>
+/// The slot bar at the bottom of the screen (text only for now). Keys 1-4 and the mouse wheel change the selected slot.
+/// Only the owner of a player has one; it is added to the player at run time (PlayerCharacter).
+///
+///  Pig:  1 BUILD (the building hammer: build menu, placing, repair with R), 2 DEMOLISH (the demolition hammer: hold the left
+///        mouse button on one of your own pieces or on scenery), 3 STONES (throwing stones at the Wolf: not made yet).
+///  Wolf: 1 SLASH (the claw attack only works with this slot selected), 2 BLOW (the huff and puff: the slot is there, the
+///        mechanic is not made yet).
+/// </summary>
+public class Hotbar : MonoBehaviour
+{
+    private struct Slot { public string label; public bool ready; }
+
+    private readonly Slot[] PigSlots =
+    {
+        new Slot { label = "BUILD", ready = true },
+        new Slot { label = "DEMOLISH", ready = true },
+        new Slot { label = "STONES", ready = false },
+    };
+    private readonly Slot[] WolfSlots =
+    {
+        new Slot { label = "SLASH", ready = true },
+        new Slot { label = "BLOW", ready = false },
+    };
+
+    private bool wolf;
+    private bool configured;
+    private PlayerCharacter character;
+    private Health health;
+    private MatchState match;
+    private GUIStyle numberStyle, labelStyle, noteStyle;
+    private BuildSystem build;
+    private GameObject viewBuild, viewSledge;
+    private Material viewMaterial;
+    private Mesh viewCylinder;
+    private Camera viewCamera;
+
+    private int selected;
+    public int Selected { get => selected; private set { selected = value; if (!wolf && TryGetComponent(out FirstPersonController pig)) pig.SetHeldSlot(value); } }
+    /// <summary>Counts the number-key presses (not the mouse wheel) and remembers which slot the last one was for.</summary>
+    public int Presses { get; private set; }
+    public int LastPressed { get; private set; }
+    public bool IsWolf => wolf;
+    public bool BuildSelected => !wolf && Selected == 0;
+    public bool DemolishSelected => !wolf && Selected == 1;
+    public bool SlashSelected => wolf && Selected == 0;
+
+    private Slot[] Slots => wolf ? WolfSlots : PigSlots;
+
+    /// <summary>Called when the character is chosen: a Pig gets the Pig slots, the Wolf the Wolf slots, and the first one is selected.</summary>
+    public void Configure(bool isWolf)
+    {
+        if (configured && wolf == isWolf) return;
+        configured = true; wolf = isWolf; Selected = 0;
+    }
+
+    public void Select(int index)
+    {
+        if (index >= 0 && index < Slots.Length) Selected = index;
+    }
+
+    private void Press(int index)
+    {
+        if (index >= Slots.Length) return;
+        if (!wolf && Selected == index) { Selected = -1; LastPressed = index; Presses++; return; }   // the same key again puts the tool away: nothing in the hand, nothing highlighted
+        Selected = index; LastPressed = index; Presses++;
+    }
+
+    private void Awake()
+    {
+        character = GetComponent<PlayerCharacter>();
+        health = GetComponent<Health>();
+    }
+
+    private bool Active => configured && character != null && character.HasChosen && (health == null || health.IsAlive) && !MatchOver;
+    private bool MatchOver { get { if (match == null) match = FindAnyObjectByType<MatchState>(); return match != null && match.IsOver; } }
+
+    private void Update()
+    {
+        if (!Active) return;
+        if (!wolf) Shader.SetGlobalFloat("_CollectSparkleHide", 0f);   // a Pig sees the stars on what it can collect
+        UpdateViewmodel();
+        // the build menu is a pop-up with the mouse free: the number keys still work there (1 closes it, another slot puts it away)
+        if (build == null) build = GetComponent<BuildSystem>();
+        bool menuOpen = build != null && build.MenuOpen;
+        if (Cursor.lockState != CursorLockMode.Locked && !menuOpen) return;
+        var kb = Keyboard.current;
+        if (kb != null)
+        {
+            if (kb.digit1Key.wasPressedThisFrame) Press(0);
+            if (kb.digit2Key.wasPressedThisFrame) Press(1);
+            if (kb.digit3Key.wasPressedThisFrame) Press(2);
+            if (kb.digit4Key.wasPressedThisFrame) Press(3);
+        }
+        if (menuOpen) return;
+        var mouse = Mouse.current;
+        if (mouse != null)
+        {
+            float wheel = mouse.scroll.ReadValue().y;
+            if (Mathf.Abs(wheel) > 0.1f)
+            {
+                int n = Slots.Length;
+                Selected = ((Selected + (wheel < 0f ? 1 : -1)) % n + n) % n;   // wheel down = next, wheel up = previous, around the ends
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- the tool in your own view (the body is invisible to its owner)
+
+    private void UpdateViewmodel()
+    {
+        bool pig = !wolf;
+        if (viewCamera == null) viewCamera = GetComponentInChildren<Camera>(true);
+        if (!pig || viewCamera == null) { if (viewBuild != null) viewBuild.SetActive(false); if (viewSledge != null) viewSledge.SetActive(false); return; }
+        if (viewBuild == null) CreateViewmodels();
+        if (viewBuild == null) return;
+        viewBuild.SetActive(Selected == 0);
+        viewSledge.SetActive(Selected == 1);
+        if (swingT >= 0f && viewBuild != null)
+        {
+            swingT += Time.deltaTime;
+            float k = swingT / 0.45f;
+            float down = k < 0.4f ? Mathf.Lerp(0f, -35f, k / 0.4f) : (k < 0.6f ? Mathf.Lerp(-35f, 55f, (k - 0.4f) / 0.2f) : Mathf.Lerp(55f, 0f, (k - 0.6f) / 0.4f));   // up, the blow, back
+            if (k >= 1f) { swingT = -1f; down = 0f; }
+            viewBuild.transform.localRotation = Quaternion.Euler(BuildViewRotation.eulerAngles.x + down, BuildViewRotation.eulerAngles.y, BuildViewRotation.eulerAngles.z);
+        }
+    }
+
+    private static readonly Quaternion BuildViewRotation = Quaternion.Euler(12f, -8f, 12f);
+
+    private void CreateViewmodels()
+    {
+        var model = GetComponent<CharacterModel>();
+        if (model == null) return;
+        viewMaterial = model.MakeToolMaterial(new Color(0.82f, 0.54f, 0.34f));
+        if (viewMaterial == null) return;
+        var temp = GameObject.CreatePrimitive(PrimitiveType.Cylinder); viewCylinder = temp.GetComponent<MeshFilter>().sharedMesh; Destroy(temp);
+        viewBuild = MakeTool("ViewBuildHammer", 0.62f, 0.04f, 0.13f, 0.06f, new Vector3(0.5f, -0.78f, 0.8f), BuildViewRotation, darkWood: true);   // the same look as the one the others see: tan handle, light head
+        viewSledge = MakeTool("ViewSledgehammer", 0.8f, 0.05f, 0.34f, 0.22f, new Vector3(0.82f, -0.88f, 0.95f), BuildViewRotation, darkWood: false);     // orange handle and a grey head, at the right edge
+    }
+
+    /// <summary>A handle (a thin cylinder) with a head (a thicker, shorter cylinder across its top), parented to the camera.</summary>
+    private GameObject MakeTool(string name, float handleLength, float handleWidth, float headLength, float headWidth, Vector3 localPosition, Quaternion localRotation, bool darkWood)
+    {
+        var root = new GameObject(name) { hideFlags = HideFlags.DontSave };
+        root.transform.SetParent(viewCamera.transform, false);
+        root.transform.localPosition = localPosition; root.transform.localRotation = localRotation;
+        var handle = Part(root.transform, new Vector3(0f, handleLength * 0.5f, 0f), new Vector3(handleWidth, handleLength * 0.5f, handleWidth), Quaternion.identity);
+        var head = Part(root.transform, new Vector3(0f, handleLength + headWidth * 0.2f, 0f), darkWood ? new Vector3(0.13f, 0.055f, 0.13f) : new Vector3(headWidth, headLength * 0.5f, headWidth), Quaternion.Euler(90f, 0f, 0f));   // the build hammer's head points along the view, so only its end is seen (as on the Pig in the world)
+        head.GetComponent<MeshRenderer>().sharedMaterial = darkWood ? darkMaterial(new Color(0.86f, 0.85f, 0.82f), ref dark) : darkMaterial(new Color(0.86f, 0.85f, 0.82f), ref steel);
+        if (!darkWood)   // the sledgehammer: a dark end cap on the outer end of the big light head
+        {
+            foreach (float side in new[] { -1f, 1f })   // a cap on both ends; the head points along the view like the build hammer's, so you see one of them
+            {
+                var cap = Part(root.transform, new Vector3(0f, handleLength + headWidth * 0.2f, side * headLength * 0.5f), new Vector3(headWidth * 1.04f, headLength * 0.05f, headWidth * 1.04f), Quaternion.Euler(90f, 0f, 0f));
+                cap.GetComponent<MeshRenderer>().sharedMaterial = darkMaterial(new Color(0.3f, 0.32f, 0.38f), ref capMat);
+            }
+        }
+        root.SetActive(false);
+        return root;
+    }
+
+    private Material dark, steel, capMat;
+    private Material darkMaterial(Color colour, ref Material cache)
+    {
+        if (cache == null) { var model = GetComponent<CharacterModel>(); cache = model != null ? model.MakeToolMaterial(colour) : viewMaterial; }
+        return cache;
+    }
+
+    private float swingT = -1f;
+    /// <summary>A quick hammer blow of the tool in your own view (when you have just built something).</summary>
+    public void PlayBuildSwing() { swingT = 0f; }
+
+    private GameObject Part(Transform parent, Vector3 position, Vector3 scale, Quaternion rotation)
+    {
+        var go = new GameObject("Part") { hideFlags = HideFlags.DontSave };
+        go.transform.SetParent(parent, false);
+        go.transform.localPosition = position; go.transform.localScale = scale; go.transform.localRotation = rotation;
+        go.AddComponent<MeshFilter>().sharedMesh = viewCylinder;
+        var mr = go.AddComponent<MeshRenderer>(); mr.sharedMaterial = viewMaterial;
+        mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; mr.receiveShadows = false;
+        return go;
+    }
+
+    private void OnDestroy()
+    {
+        if (viewBuild != null) Destroy(viewBuild);
+        if (viewSledge != null) Destroy(viewSledge);
+        if (viewMaterial != null) Destroy(viewMaterial);
+        if (dark != null) Destroy(dark);
+        if (steel != null) Destroy(steel);
+        if (capMat != null) Destroy(capMat);
+    }
+
+    private void OnGUI()
+    {
+        if (!Active) return;
+        float scale = Mathf.Clamp(Screen.height / 1080f, 1f, 2f);
+        GUI.depth = -35;
+        if (numberStyle == null)
+        {
+            numberStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, alignment = TextAnchor.UpperLeft };
+            labelStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+            noteStyle = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.LowerCenter };
+        }
+        var slots = Slots;
+        float w = 150f * scale, h = 52f * scale, gap = 8f * scale;
+        float total = slots.Length * w + (slots.Length - 1) * gap;
+        float x0 = (Screen.width - total) * 0.5f, y = Screen.height - h - 14f * scale;
+        numberStyle.fontSize = Mathf.RoundToInt(15f * scale); labelStyle.fontSize = Mathf.RoundToInt(19f * scale); noteStyle.fontSize = Mathf.RoundToInt(11f * scale);
+        var prev = GUI.color;
+        for (int i = 0; i < slots.Length; i++)
+        {
+            var r = new Rect(x0 + i * (w + gap), y, w, h);
+            bool selected = i == Selected;
+            GUI.color = selected ? new Color(1f, 0.85f, 0.25f, 0.95f) : new Color(0f, 0f, 0f, 0.55f);
+            GUI.DrawTexture(r, Texture2D.whiteTexture);
+            GUI.color = selected ? new Color(0.12f, 0.1f, 0.02f, 0.9f) : new Color(0.1f, 0.1f, 0.1f, 0.85f);
+            GUI.DrawTexture(new Rect(r.x + 2f, r.y + 2f, r.width - 4f, r.height - 4f), Texture2D.whiteTexture);
+            GUI.color = Color.white;
+            numberStyle.normal.textColor = selected ? new Color(1f, 0.9f, 0.4f) : new Color(0.75f, 0.75f, 0.75f);
+            GUI.Label(new Rect(r.x + 8f * scale, r.y + 4f * scale, 30f * scale, 22f * scale), (i + 1).ToString(), numberStyle);
+            labelStyle.normal.textColor = !slots[i].ready ? new Color(0.55f, 0.55f, 0.55f) : selected ? Color.white : new Color(0.85f, 0.85f, 0.85f);
+            GUI.Label(new Rect(r.x, r.y + 4f * scale, r.width, r.height - 12f * scale), slots[i].label, labelStyle);
+            if (!slots[i].ready)
+            {
+                noteStyle.normal.textColor = new Color(0.65f, 0.65f, 0.65f);
+                GUI.Label(new Rect(r.x, r.y, r.width, r.height - 3f * scale), "not ready yet", noteStyle);
+            }
+        }
+        GUI.color = prev;
+    }
+}

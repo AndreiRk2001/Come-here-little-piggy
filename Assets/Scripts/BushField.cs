@@ -26,20 +26,84 @@ public class BushField : MonoBehaviour
     [SerializeField] private float minSpacing = 7f;
 
     [Header("Hiding")]
+    [Tooltip("A Pig can start hiding when it looks at a bush from at most this far (metres): about one build cube.")]
+    [SerializeField] private float interactDistance = 3.5f;
+    [Tooltip("The bush counts as the thing under the crosshair within this radius around its middle.")]
+    [SerializeField] private float lookRadius = 1.5f;
     [Tooltip("A Pig is hidden when its centre is this close to the middle of a bush.")]
     [SerializeField] private float hideRadius = 1.3f;
     [Tooltip("How much of the screen the green veil covers for the hidden Pig (0 = none). 0.4 = it still sees 60% of the world.")]
     [SerializeField, Range(0f, 0.9f)] private float veilOpacity = 0.4f;
 
     private readonly List<Vector2> centres = new List<Vector2>();
+    private readonly List<float> sizes = new List<float>();
+    private readonly List<float> yaws = new List<float>();
     private readonly List<Object> created = new List<Object>();
     private GameObject holder;
     private Texture2D white;
 
+    public float InteractDistance => interactDistance;
+    /// <summary>Height of the top of bush i (where the ears of a hiding Pig come out).</summary>
+    public float TopHeight(int i) => 1.175f * (i >= 0 && i < sizes.Count ? sizes[i] : 1f);
+
+    /// <summary>Does this ray hit a bush within maxDistance? (Bushes have no colliders, so this is how they are looked at.)</summary>
+    public bool TryLook(Ray ray, float maxDistance, out int index, out float distance)
+    {
+        index = -1; distance = float.MaxValue;
+        for (int i = 0; i < centres.Count; i++)
+        {
+            var centre = new Vector3(centres[i].x, 0.55f, centres[i].y);
+            var toCentre = centre - ray.origin;
+            float along = Vector3.Dot(toCentre, ray.direction);
+            if (along < 0f) continue;
+            float miss2 = toCentre.sqrMagnitude - along * along;
+            float r2 = lookRadius * lookRadius;
+            if (miss2 > r2) continue;
+            float hit = along - Mathf.Sqrt(r2 - miss2);   // where the ray enters the bush
+            if (hit < 0f) hit = 0f;
+            if (hit <= maxDistance && hit < distance) { distance = hit; index = i; }
+        }
+        return index >= 0;
+    }
+
+    /// <summary>Height of the leaves of bush i above the ground point (x, z): the higher of its two blobs, or -1 when the point is outside the bush.</summary>
+    public float SurfaceHeight(int i, float x, float z)
+    {
+        if (i < 0 || i >= centres.Count) return -1f;
+        float s = sizes[i];
+        var local = Quaternion.Inverse(Quaternion.Euler(0f, yaws[i], 0f)) * new Vector3(x - centres[i].x, 0f, z - centres[i].y);
+        float best = -1f;
+        // the two blobs as built in Generate (centre, half sizes)
+        void AddBlob(Vector3 c, Vector3 half)
+        {
+            float dx = (local.x - c.x) / half.x, dz = (local.z - c.z) / half.z, q = dx * dx + dz * dz;
+            if (q < 1f) best = Mathf.Max(best, c.y + half.y * Mathf.Sqrt(1f - q));
+        }
+        AddBlob(new Vector3(0f, 0.4f * s, 0f), new Vector3(1.5f, 0.625f, 1.35f) * s);
+        AddBlob(new Vector3(0.15f * s, 0.75f * s, 0.1f * s), new Vector3(0.85f, 0.425f, 0.75f) * s);
+        return best;
+    }
+
+    /// <summary>True if some Pig is hiding in this bush.</summary>
+    public bool IsOccupied(int index)
+    {
+        foreach (var pig in FindObjectsByType<FirstPersonController>()) if (pig.HiddenBush == index) return true;
+        return false;
+    }
+
     public int BushCount => centres.Count;
     public IReadOnlyList<Vector2> Centres => centres;
 
-    private void Start() => Generate();
+    private bool generated;
+    private void Awake() => EnsureGenerated();
+    public void EnsureGenerated() { if (generated) return; generated = true; Generate(); }
+
+    /// <summary>Adds the bushes as extra obstacles (position, radius / 1.6) so collectables are never placed under or inside a bush.</summary>
+    public void AppendFootprints(List<Vector2> positions, List<float> radii)
+    {
+        EnsureGenerated();
+        for (int i = 0; i < centres.Count; i++) { positions.Add(centres[i]); radii.Add((1.9f * (i < sizes.Count ? sizes[i] : 1f) + 0.3f) / 1.6f); }
+    }
 
     private void OnDestroy()
     {
@@ -50,11 +114,14 @@ public class BushField : MonoBehaviour
 
     private void Generate()
     {
-        centres.Clear();
+        centres.Clear(); sizes.Clear(); yaws.Clear();
         if (forest == null) forest = FindAnyObjectByType<ForestGenerator>();
         if (forest == null || baseMaterial == null) return;
 
-        var trunks = forest.TrunkPositions; var radii = forest.TrunkRadii;
+        var trunks = new List<Vector2>(forest.TrunkPositions); var radii = new List<float>(forest.TrunkRadii);
+        forest.AppendPathFootprints(trunks, radii);
+        var props = FindAnyObjectByType<PropField>();
+        if (props != null) props.AppendFootprints(trunks, radii);   // no bush on top of a camp or a cart
         var rng = new System.Random(seed);
         var centre = forest.CenterXZ;
         for (int attempt = 0; attempt < 4000 && centres.Count < count; attempt++)
@@ -87,10 +154,13 @@ public class BushField : MonoBehaviour
         foreach (var c in centres)
         {
             float size = 0.9f + (float)visualRng.NextDouble() * 0.3f;
+            sizes.Add(size);
             var bush = new GameObject("Bush").transform;
             bush.SetParent(holder.transform, false);
             bush.position = new Vector3(c.x, 0f, c.y);
-            bush.rotation = Quaternion.Euler(0f, (float)visualRng.NextDouble() * 360f, 0f);
+            float yaw = (float)visualRng.NextDouble() * 360f;
+            yaws.Add(yaw);
+            bush.rotation = Quaternion.Euler(0f, yaw, 0f);
             Blob(bush, sphere, leaves, new Vector3(0f, 0.4f * size, 0f), new Vector3(3.0f, 1.25f, 2.7f) * size);        // the wide body
             Blob(bush, sphere, leaves, new Vector3(0.15f * size, 0.75f * size, 0.1f * size), new Vector3(1.7f, 0.85f, 1.5f) * size);   // the bump on top
         }
@@ -134,9 +204,8 @@ public class BushField : MonoBehaviour
         if (veilOpacity <= 0f || Unity.Netcode.NetworkManager.Singleton == null) return;
         var local = Unity.Netcode.NetworkManager.Singleton.LocalClient?.PlayerObject;
         if (local == null || !local.TryGetComponent(out PlayerCharacter character) || !character.HasChosen) return;
-        if (local.TryGetComponent(out WolfController wolf) && wolf.enabled) return;
+        if (!local.TryGetComponent(out FirstPersonController pig) || !pig.enabled || !pig.IsHiding) return;
         if (local.TryGetComponent(out Health health) && !health.IsAlive) return;
-        if (!IsInside(local.transform.position)) return;
 
         if (white == null) { white = new Texture2D(1, 1) { hideFlags = HideFlags.DontSave }; white.SetPixel(0, 0, Color.white); white.Apply(); }
         GUI.depth = 50;
@@ -144,5 +213,10 @@ public class BushField : MonoBehaviour
         GUI.color = new Color(0.1f, 0.4f, 0.12f, veilOpacity);
         GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), white);
         GUI.color = previous;
+
+        var hint = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(20f * Mathf.Clamp(Screen.height / 1080f, 1f, 2f)) };
+        var rect = new Rect(0f, Screen.height * 0.8f, Screen.width, 36f);
+        hint.normal.textColor = Color.black; GUI.Label(new Rect(rect.x + 1.5f, rect.y + 1.5f, rect.width, rect.height), "HIDDEN  -  MOVE TO LEAVE THE BUSH", hint);
+        hint.normal.textColor = new Color(0.8f, 1f, 0.8f); GUI.Label(rect, "HIDDEN  -  MOVE TO LEAVE THE BUSH", hint);
     }
 }

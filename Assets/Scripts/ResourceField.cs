@@ -71,6 +71,22 @@ public class ResourceField : NetworkBehaviour
     [SerializeField] private float spawnCircleRadius = 3f;
     [SerializeField] private float spawnClearRadius = 2.5f;
 
+    [Header("Sparkle on collectables (so they stand out from decoration of the same shape)")]
+    [Tooltip("The twinkling star material (CollectSparkle shader). Empty = no sparkles.")]
+    [SerializeField] private Material sparkleMaterial;
+    [SerializeField] private bool sparklePebbles = true;
+    [SerializeField] private bool sparkleRocks = true;
+    [SerializeField] private bool sparkleLogs = true;
+    [SerializeField] private bool sparkleHayPiles = true;
+    [Tooltip("The small things too: twigs and small hay bundles (smaller stars).")]
+    [SerializeField] private bool sparkleTwigs = true;
+    [SerializeField] private bool sparkleHayBundles = true;
+    [Tooltip("Size of the star on a twig and on a small hay bundle, metres.")]
+    [SerializeField] private Vector2 sparkleSmall = new Vector2(0.5f, 0.56f);
+    [Tooltip("Size of the star in metres: pebble, rock, log, hay pile.")]
+    [SerializeField] private Vector4 sparkleSizes = new Vector4(0.28f, 0.7f, 0.5f, 0.7f);
+    private Mesh quadMesh;
+
     [Header("Stone: high risk, high reward")]
     [Tooltip("Share of the Rocks and Pebbles that are placed in a band just beyond the edge of the plain (at the entrance of the forest, where the Wolf roams by day). The rest are spread everywhere.")]
     [SerializeField, Range(0f, 1f)] private float stoneForestShare = 0.7f;
@@ -239,6 +255,11 @@ public class ResourceField : NetworkBehaviour
             var tp = forest.TrunkPositions; var tr = forest.TrunkRadii;
             for (int i = 0; i < tp.Count; i++) { trunkPositions.Add(tp[i]); trunkRadii.Add(tr[i]); }
         }
+        var props = FindAnyObjectByType<PropField>();
+        if (forest != null) forest.AppendPathFootprints(trunkPositions, trunkRadii);   // the paths stay clear of collectables
+        if (props != null) props.AppendFootprints(trunkPositions, trunkRadii);   // decoration sites are obstacles too
+        var bushField = FindAnyObjectByType<BushField>();
+        if (bushField != null) bushField.AppendFootprints(trunkPositions, trunkRadii);   // nothing collectable under a bush (it could not be reached)
         var trunkPos = trunkPositions; var trunkRad = trunkRadii;
 
         var rng = new System.Random(seed);
@@ -403,6 +424,21 @@ public class ResourceField : NetworkBehaviour
             default: box.size = Vector3.one * 0.95f; break;
         }
         box.isTrigger = !solid;
+
+        // a small twinkling star above the things that can be collected
+        if (sparkleMaterial != null && SparkleSize(type, out float sparkleSize))
+        {
+            if (quadMesh == null) { var q = GameObject.CreatePrimitive(PrimitiveType.Quad); quadMesh = q.GetComponent<MeshFilter>().sharedMesh; Destroy(q); }
+            var star = new GameObject("Sparkle") { hideFlags = HideFlags.DontSave };
+            star.transform.SetParent(go.transform, false);
+            float parentScale = Mathf.Max(0.0001f, scale.x);
+            star.transform.localPosition = model ? new Vector3(mesh.bounds.center.x, mesh.bounds.max.y + (type == ResourceType.Twig || type == ResourceType.HayBundle ? 0.95f : 0.18f) / parentScale, mesh.bounds.center.z) : new Vector3(0f, 0.8f, 0f);   // small things get their star higher, above the grass
+            star.transform.localScale = Vector3.one * (sparkleSize / parentScale);
+            star.AddComponent<MeshFilter>().sharedMesh = quadMesh;
+            var sr = star.AddComponent<MeshRenderer>(); sr.sharedMaterial = sparkleMaterial;
+            sr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; sr.receiveShadows = false;
+            sr.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off; sr.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
+        }
 
         int id = nodes.Count;
         nodes.Add(new Node { type = type, position = go.transform.position, yaw = yaw, radius = radius, go = go, collider = box, baseScale = scale, baseY = y });
@@ -583,6 +619,21 @@ public class ResourceField : NetworkBehaviour
         }
         if (found) spot = new Vector3(best.x, nodes[slot].position.y, best.y);
         return found;
+    }
+
+    private bool SparkleSize(ResourceType type, out float size)
+    {
+        size = 0f;
+        switch (type)
+        {
+            case ResourceType.Pebble: size = sparkleSizes.x; return sparklePebbles;
+            case ResourceType.Rock: size = sparkleSizes.y; return sparkleRocks;
+            case ResourceType.Log: size = sparkleSizes.z; return sparkleLogs;
+            case ResourceType.HayPile: size = sparkleSizes.w; return sparkleHayPiles;
+            case ResourceType.Twig: size = sparkleSmall.x; return sparkleTwigs;
+            case ResourceType.HayBundle: size = sparkleSmall.y; return sparkleHayBundles;
+            default: return false;
+        }
     }
 
     /// <summary>True if p lies in the stone band just beyond the edge of the plain.</summary>

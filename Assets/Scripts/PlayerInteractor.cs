@@ -14,7 +14,7 @@ using UnityEngine.InputSystem;
 /// </summary>
 public class PlayerInteractor : NetworkBehaviour
 {
-    private enum Kind : byte { None = 0, Repair = 1, Eat = 2, Destroy = 3 }
+    private enum Kind : byte { None = 0, Repair = 1, Eat = 2, Destroy = 3, Prop = 4 }
 
     [Header("Look")]
     [Tooltip("A building piece shows its health bar when you look at it from at most this far.")]
@@ -30,11 +30,13 @@ public class PlayerInteractor : NetworkBehaviour
     [Tooltip("How long E must be held.")]
     [SerializeField] private float eatSeconds = 1f;
 
-    [Header("Take down a piece you just built (K) - the 10 s window is on the building piece")]
-    [SerializeField] private Key destroyKey = Key.K;
+    [Header("Demolish (slot 2, hold the left mouse button): your own pieces and the scenery. No refund, no time limit.")]
+    [SerializeField] private Key destroyKey = Key.K;   // not used any more (kept so old data and the controls list still compile)
     [SerializeField] private float destroyRange = 4f;
-    [Tooltip("How long K must be held. UNDEFINED IN THE DESIGN: placeholder.")]
+    [Tooltip("How long the button must be held on one of your pieces. UNDEFINED IN THE DESIGN: placeholder.")]
     [SerializeField] private float destroySeconds = 1f;
+    [Tooltip("How long on a piece of scenery (a barrel, a fence ...).")]
+    [SerializeField] private float propSeconds = 1.2f;
 
     [Tooltip("Extra distance the SERVER allows on top of the range (latency).")]
     [SerializeField] private float serverRangeTolerance = 2f;
@@ -70,12 +72,22 @@ public class PlayerInteractor : NetworkBehaviour
     public float EatSeconds => eatSeconds;
     public float Progress => activeKind == Kind.None ? 0f : Mathf.Clamp01((Time.time - activeStart) / Duration(activeKind));
 
-    private float Duration(Kind k) => k == Kind.Repair ? repairSeconds : k == Kind.Destroy ? destroySeconds : eatSeconds;
+    private float Duration(Kind k) => k == Kind.Repair ? repairSeconds : k == Kind.Destroy ? destroySeconds : k == Kind.Prop ? propSeconds : eatSeconds;
 
     public Key DestroyKey => destroyKey;
 
     /// <summary>Only a living Pig that has chosen its character can do any of this.</summary>
-    private bool CanAct => character != null && character.HasChosen && (wolf == null || !wolf.enabled) && (health == null || health.IsAlive);
+    private FirstPersonController pigController;
+    private BushField bushField;
+    private Hotbar hotbar;
+    private PropField propField;
+    private int lookProp = -1;
+    private bool BuildSelected { get { if (hotbar == null) hotbar = GetComponent<Hotbar>(); return hotbar == null || hotbar.BuildSelected; } }
+    private bool DemolishSelected { get { if (hotbar == null) hotbar = GetComponent<Hotbar>(); return hotbar != null && hotbar.DemolishSelected; } }
+    private int lookBush = -1; private bool lookBushOccupied;
+    private FirstPersonController Pig() { if (pigController == null) pigController = GetComponent<FirstPersonController>(); return pigController; }
+    private bool Hiding { get { if (pigController == null) pigController = GetComponent<FirstPersonController>(); return pigController != null && pigController.IsHiding; } }
+    private bool CanAct => character != null && character.HasChosen && (wolf == null || !wolf.enabled) && (health == null || health.IsAlive) && !Hiding;   // a hiding Pig does nothing else
 
     /// <summary>Anyone who has chosen a character and is alive (Pig or Wolf) can look at a building and see its health.</summary>
     private bool CanSee => character != null && character.HasChosen && (health == null || health.IsAlive);
@@ -130,40 +142,58 @@ public class PlayerInteractor : NetworkBehaviour
         // Only a Pig sees a piece's health bar and can repair, take down or eat: the Wolf gets no building information.
         bool canLook = CanAct && Cursor.lockState == CursorLockMode.Locked && !PlacingOrMenu;
         bool canAct = canLook;
-        lookPiece = null; lookApple = null; lookDistance = 0f;
+        lookPiece = null; lookApple = null; lookDistance = 0f; lookBush = -1; lookBushOccupied = false; lookProp = -1;
         if (canLook && playerCamera != null)
         {
             var ray = playerCamera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
             float max = Mathf.Max(healthBarDistance, repairRange, eatRange);
             // the nearest thing under the crosshair decides: a tree or a wall in front of something hides it
-            if (Physics.Raycast(ray, out var hit, max, ~0, QueryTriggerInteraction.Ignore))
+            bool physicsHit = Physics.Raycast(ray, out var hit, max, ~0, QueryTriggerInteraction.Ignore);
+            // A bush has no collider: it counts when it is nearer than whatever the ray hit (so a resource behind it is not offered).
+            if (bushField == null) bushField = FindAnyObjectByType<BushField>();
+            if (bushField != null && bushField.TryLook(ray, bushField.InteractDistance, out int bushIndex, out float bushDistance) && (!physicsHit || bushDistance < hit.distance))
+            {
+                lookBush = bushIndex; lookDistance = bushDistance; lookBushOccupied = bushField.IsOccupied(bushIndex);
+                physicsHit = false;
+            }
+            if (physicsHit)
             {
                 lookPiece = hit.collider.GetComponentInParent<BuildingPiece>();
                 lookApple = lookPiece == null ? hit.collider.GetComponentInParent<FallenApple>() : null;
                 lookDistance = hit.distance;
                 if (lookPiece != null && lookPiece.ItemData == null) lookPiece = null;
                 if (lookApple != null && !lookApple.Landed) lookApple = null;
+                if (lookPiece == null && lookApple == null && DemolishSelected)
+                {
+                    if (propField == null) propField = FindAnyObjectByType<PropField>();
+                    if (propField != null && propField.TryGetProp(hit.collider, out int foundProp) && !propField.IsRemoved(foundProp)) lookProp = foundProp;   // scenery under the crosshair
+                }
             }
         }
 
         var kb = Keyboard.current;
         bool rHeld = kb != null && kb.rKey.isPressed, eHeld = kb != null && kb.eKey.isPressed;
-        bool kHeld = kb != null && kb[destroyKey].isPressed;
+        var mouseNow = Mouse.current;
+        bool kHeld = DemolishSelected && mouseNow != null && mouseNow.leftButton.isPressed;   // the demolition hammer: hold the left mouse button
         bool rPressed = rHeld && !wasR, ePressed = eHeld && !wasE, kPressed = kHeld && !wasK;   // own edge detection, like gathering
         wasR = rHeld; wasE = eHeld; wasK = kHeld;
         if (!rHeld && !eHeld && !kHeld) needRelease = false;
 
         // what could be started right now (each has its own key)
-        ulong repairId = CanRepairTarget(lookPiece) ? lookPiece.NetworkObjectId : 0UL;
-        ulong destroyId = CanDestroyTarget(lookPiece) ? lookPiece.NetworkObjectId : 0UL;
+        bool buildHammer = BuildSelected, demolishHammer = DemolishSelected;
+        ulong repairId = buildHammer && CanRepairTarget(lookPiece) ? lookPiece.NetworkObjectId : 0UL;
+        ulong destroyId = demolishHammer && CanDestroyTarget(lookPiece) ? lookPiece.NetworkObjectId : 0UL;
         ulong eatId = lookApple != null && lookDistance <= eatRange ? lookApple.NetworkObjectId : 0UL;
-        bool canRepair = CanRepairTarget(lookPiece), canDestroy = CanDestroyTarget(lookPiece), canEat = lookApple != null && lookDistance <= eatRange;
+        bool canRepair = buildHammer && CanRepairTarget(lookPiece), canDestroy = demolishHammer && CanDestroyTarget(lookPiece), canEat = lookApple != null && lookDistance <= eatRange;
+        bool canProp = demolishHammer && lookProp >= 0 && lookDistance <= destroyRange;
+        ulong propId = canProp ? (ulong)lookProp : 0UL;
 
         if (activeKind != Kind.None)
         {
-            bool held = activeKind == Kind.Repair ? rHeld : activeKind == Kind.Destroy ? kHeld : eHeld;
+            bool held = activeKind == Kind.Repair ? rHeld : (activeKind == Kind.Destroy || activeKind == Kind.Prop) ? kHeld : eHeld;
             bool stillThere = activeKind == Kind.Repair ? canRepair && repairId == activeId
                             : activeKind == Kind.Destroy ? canDestroy && destroyId == activeId
+                            : activeKind == Kind.Prop ? canProp && propId == activeId
                             : canEat && eatId == activeId;
             // cancel: released the key, looked away / at something else, moved out of range, target gone, died...
             if (!canAct || !held || !stillThere)
@@ -181,12 +211,14 @@ public class PlayerInteractor : NetworkBehaviour
 
         if (canRepair && rPressed && !needRelease && Affordable(lookPiece)) Begin(Kind.Repair, repairId);
         else if (canDestroy && kPressed && !needRelease) Begin(Kind.Destroy, destroyId);
+        else if (canProp && kPressed && !needRelease) Begin(Kind.Prop, propId);
+        else if (lookBush >= 0 && !lookBushOccupied && ePressed && !needRelease) { needRelease = true; if (Pig() != null) Pig().RequestHide(lookBush); }   // E at a bush: hide
         else if (canEat && ePressed && !needRelease) Begin(Kind.Eat, eatId);
     }
 
-    /// <summary>One of my own pieces, still inside its undo window, close enough.</summary>
+    /// <summary>One of my own pieces, close enough (no time limit: the demolition hammer works on it whenever you like).</summary>
     private bool CanDestroyTarget(BuildingPiece piece) =>
-        piece != null && piece.BuilderClientId == OwnerClientId && piece.DestroyWindowOpen && lookDistance <= destroyRange;
+        piece != null && piece.BuilderClientId == OwnerClientId && !piece.Collapsing && lookDistance <= destroyRange;
 
     private bool CanRepairTarget(BuildingPiece piece) =>
         piece != null && piece.IsDamaged && piece.BuilderClientId == OwnerClientId && lookDistance <= repairRange;
@@ -219,6 +251,11 @@ public class PlayerInteractor : NetworkBehaviour
 
     private bool ServerValidate(Kind kind, ulong id)
     {
+        if (kind == Kind.Prop)   // scenery has no network object: it is identified by its number in PropField
+        {
+            var props = FindAnyObjectByType<PropField>();
+            return CanAct && props != null && props.ServerCanDemolish((int)id, transform.position + Vector3.up * 1.5f, destroyRange + serverRangeTolerance);
+        }
         if (!CanAct || !ServerFindTarget(id, out var obj)) return false;
         if (kind == Kind.Repair)
         {
@@ -232,7 +269,7 @@ public class PlayerInteractor : NetworkBehaviour
         {
             if (!obj.TryGetComponent(out BuildingPiece piece)) return false;
             if (piece.BuilderClientId != OwnerClientId) return false;                 // only the builder, never another player's piece
-            if (!piece.DestroyWindowOpen) return false;                                // the 10 s window is over (or the piece is falling)
+            if (piece.Collapsing) return false;                                         // it is already falling
             if (DistanceTo(obj) > destroyRange + serverRangeTolerance) return false;
             return true;
         }
@@ -265,6 +302,7 @@ public class PlayerInteractor : NetworkBehaviour
         // the client says it held the key long enough; the server checks (a little slack for latency / frame timing)
         if (Time.time - serverStart < Duration(k) * 0.85f) return;
         if (!ServerValidate(k, id)) return;                  // everything is re-checked at the moment it happens
+        if (k == Kind.Prop) { var removed = FindAnyObjectByType<DemolishedProps>(); if (removed != null) removed.ServerRemove((int)id); return; }
         ServerFindTarget(id, out var obj);
         if (k == Kind.Repair) ServerRepair(obj.GetComponent<BuildingPiece>());
         else if (k == Kind.Destroy) obj.GetComponent<BuildingPiece>().ServerRemove();   // no refund, then whatever rested on it falls
@@ -305,7 +343,7 @@ public class PlayerInteractor : NetworkBehaviour
 
         string prompt = null; Color color = Color.white;
         if (!CanAct) { /* the Wolf only sees the bar: no repair / eat prompts */ }
-        else if (lookPiece != null && lookPiece.IsDamaged && lookPiece.BuilderClientId == OwnerClientId && lookDistance <= repairRange)
+        else if (BuildSelected && lookPiece != null && lookPiece.IsDamaged && lookPiece.BuilderClientId == OwnerClientId && lookDistance <= repairRange)
         {
             RepairCost(lookPiece, out int w, out int s, out int h);
             string cost = (w > 0 ? "Wood " + w + "  " : "") + (s > 0 ? "Stone " + s + "  " : "") + (h > 0 ? "Hay " + h : "");
@@ -313,11 +351,13 @@ public class PlayerInteractor : NetworkBehaviour
             prompt = ok ? "HOLD R TO REPAIR  (" + cost.Trim() + ")" : "NOT ENOUGH RESOURCES TO REPAIR  (" + cost.Trim() + ")";
             if (!ok) color = new Color(1f, 0.45f, 0.45f);
         }
+        else if (DemolishSelected && lookProp >= 0 && lookDistance <= destroyRange) prompt = "HOLD LEFT MOUSE TO DEMOLISH  (" + (propField != null ? propField.NameOf(lookProp) : "scenery") + ")";
+        else if (lookBush >= 0) { prompt = lookBushOccupied ? "BUSH OCCUPIED" : "PRESS E TO HIDE"; if (lookBushOccupied) color = new Color(1f, 0.45f, 0.45f); }
         else if (lookApple != null && lookDistance <= eatRange) prompt = "HOLD E TO EAT";
-        if (CanAct && CanDestroyTarget(lookPiece))
+        if (CanAct && DemolishSelected && CanDestroyTarget(lookPiece))
         {
             // the undo prompt goes below the repair prompt when both apply
-            string destroyPrompt = "HOLD K TO DESTROY  (" + Mathf.CeilToInt(lookPiece.DestroyWindowRemaining) + " s)";
+            string destroyPrompt = "HOLD LEFT MOUSE TO DEMOLISH";
             prompt = prompt == null ? destroyPrompt : prompt + "\n" + destroyPrompt;
         }
 

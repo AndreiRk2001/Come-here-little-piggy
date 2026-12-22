@@ -111,6 +111,7 @@ public class FirstPersonController : NetworkBehaviour
 
     public override void OnNetworkSpawn()
     {
+        hiddenBush.OnValueChanged += OnHiddenChanged;
         if (IsOwner)
             MoveToSpawnPoint();
 
@@ -119,6 +120,7 @@ public class FirstPersonController : NetworkBehaviour
 
     public override void OnNetworkDespawn()
     {
+        hiddenBush.OnValueChanged -= OnHiddenChanged;
         if (isLocalPlayer && lobbyCamera != null)
             lobbyCamera.SetActive(true);
     }
@@ -166,6 +168,8 @@ public class FirstPersonController : NetworkBehaviour
 
     private void Update()
     {
+        // a Pig that dies (or loses its character) stops hiding
+        if (IsServer && IsSpawned && hiddenBush.Value >= 0 && (health == null || !health.IsAlive || character == null || !character.HasChosen)) hiddenBush.Value = -1;
         UpdateCrouchVisuals(); // runs for every player so remote crouching is visible
 
         if (!isLocalPlayer || !CanControl) return;
@@ -210,11 +214,50 @@ public class FirstPersonController : NetworkBehaviour
             cameraRoot.localRotation = Quaternion.Euler(pitch, 0f, 0f);
     }
 
+    // ------------------------------------------------------------------ hiding in a bush (press E at a bush)
+
+    // The bush this Pig hides in (-1 = not hiding). Only the server writes it; every peer reads it (the ears, the veil, the crouch).
+    // The slot the Pig has selected (0 build hammer, 1 demolition sledgehammer, 2 stones): the owner writes it, everybody sees the tool in its hands.
+    private readonly NetworkVariable<byte> netHeldSlot = new NetworkVariable<byte>(0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
+    public int HeldSlot => netHeldSlot.Value;
+    public void SetHeldSlot(int slot) { if (IsSpawned && IsOwner && netHeldSlot.Value != (byte)slot) netHeldSlot.Value = (byte)slot; }
+
+    private readonly NetworkVariable<int> hiddenBush = new NetworkVariable<int>(-1);
     private BushField bushes;
-    private bool InBush()
+    private bool moveReleased; private float leaveSentAt = -10f;
+
+    public bool IsHiding => IsSpawned && hiddenBush.Value >= 0;
+    public int HiddenBush => hiddenBush.Value;
+    public BushField Bushes { get { if (bushes == null) bushes = FindAnyObjectByType<BushField>(); return bushes; } }
+
+    /// <summary>Owner: ask to hide in this bush.</summary>
+    public void RequestHide(int bushIndex) { if (IsOwner && IsSpawned && !IsHiding) HideRpc(bushIndex); }
+
+    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+    private void HideRpc(int bushIndex)
     {
-        if (bushes == null) bushes = FindAnyObjectByType<BushField>();
-        return bushes != null && bushes.IsInside(transform.position);
+        var field = Bushes;
+        if (field == null || bushIndex < 0 || bushIndex >= field.BushCount) return;
+        if (!enabled || health == null || !health.IsAlive || character == null || !character.HasChosen || hiddenBush.Value >= 0) return;
+        var centre = field.Centres[bushIndex];
+        if (Vector2.Distance(new Vector2(transform.position.x, transform.position.z), centre) > field.InteractDistance + 5f) return;   // too far (the preview used the camera ray; this is a loose server check)
+        foreach (var other in FindObjectsByType<FirstPersonController>())
+            if (other != this && other.hiddenBush.Value == bushIndex) return;                                                          // one Pig per bush
+        hiddenBush.Value = bushIndex;
+    }
+
+    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+    private void LeaveBushRpc() { hiddenBush.Value = -1; }
+
+    private void OnHiddenChanged(int previous, int current)
+    {
+        if (!IsOwner || current < 0 || Bushes == null || current >= Bushes.BushCount) return;
+        // the hiding Pig steps to the middle of the bush and stays there
+        var c = Bushes.Centres[current];
+        controller.enabled = false;
+        transform.position = new Vector3(c.x, transform.position.y, c.y);
+        controller.enabled = true;
+        verticalVelocity = 0f; moveReleased = false;
     }
 
     private void HandleMovement()
@@ -235,8 +278,17 @@ public class FirstPersonController : NetworkBehaviour
             sprintHeld = keyboard.leftShiftKey.isPressed || keyboard.rightShiftKey.isPressed;
             crouchHeld = keyboard.leftCtrlKey.isPressed || keyboard.cKey.isPressed;
         }
-        if (InBush()) crouchHeld = true;   // inside a bush a Pig cannot stand up: it hides crouched
         input = Vector2.ClampMagnitude(input, 1f);
+
+        // Hiding: crouched, nothing moves; any movement key (pressed after the earlier ones were released) leaves the bush.
+        if (IsHiding)
+        {
+            if (!netCrouching.Value) netCrouching.Value = true;
+            bool anyMove = keyboard != null && (keyboard.wKey.isPressed || keyboard.aKey.isPressed || keyboard.sKey.isPressed || keyboard.dKey.isPressed || keyboard.spaceKey.isPressed || keyboard.leftShiftKey.isPressed);
+            if (!anyMove) moveReleased = true;
+            else if (moveReleased && Time.time - leaveSentAt > 0.4f) { leaveSentAt = Time.time; LeaveBushRpc(); }
+            return;
+        }
 
         // Crouch (hold). Sync to other players only when it changes.
         if (netCrouching.Value != crouchHeld)

@@ -68,6 +68,14 @@ public class ForestGenerator : MonoBehaviour
     [Tooltip("Direction (degrees) of the first bay.")]
     [SerializeField] private float bayAngleOffset = 0f;
 
+    [Header("Paths (lanes without trees that lead out of the forest)")]
+    [Tooltip("How many paths start at the edge of the plain and run out to the border of the map.")]
+    [SerializeField] private int pathCount = 4;
+    [SerializeField] private float pathWidth = 5f;
+    [Tooltip("Sideways wandering of a path, metres.")]
+    [SerializeField] private float pathMeander = 3.5f;
+    [SerializeField] private int pathSeed = 31;
+
     [Header("Distribution")]
     [SerializeField] private int seed = 20260;
     [Tooltip("Centre-to-centre spacing in the densest forest.")]
@@ -115,6 +123,55 @@ public class ForestGenerator : MonoBehaviour
     public IReadOnlyList<Vector2> TrunkPositions { get { EnsureGenerated(); return positions; } }
     public IReadOnlyList<float> TrunkRadii { get { EnsureGenerated(); return radii; } }
     public float HalfExtent => halfExtent;
+    public int PathCount => pathCount;
+    public float PathWidth => pathWidth;
+
+    private List<Vector2>[] pathPoints;
+
+    /// <summary>The points of path i (world x, z), from the edge of the plain to a little beyond the trees. The same on every peer.</summary>
+    public IReadOnlyList<Vector2> PathPolyline(int i) { EnsurePaths(); return pathPoints[i]; }
+
+    private void EnsurePaths()
+    {
+        if (pathPoints != null && pathPoints.Length == pathCount) return;
+        pathPoints = new List<Vector2>[Mathf.Max(0, pathCount)];
+        var prng = new System.Random(pathSeed);
+        float baseAngle = (float)prng.NextDouble() * Mathf.PI * 2f;
+        var c = CenterXZ;
+        for (int i = 0; i < pathPoints.Length; i++)
+        {
+            float a = baseAngle + (i + ((float)prng.NextDouble() - 0.5f) * 0.4f) * Mathf.PI * 2f / pathCount;
+            float phase = (float)prng.NextDouble() * 6.28f;
+            var dir = new Vector2(Mathf.Cos(a), Mathf.Sin(a)); var perp = new Vector2(-dir.y, dir.x);
+            float r0 = PlainRadiusInDirection(a) - 1f, r1 = (halfExtent + 6f) * (Mathf.Abs(dir.x) > Mathf.Abs(dir.y) ? 1f / Mathf.Abs(dir.x) : 1f / Mathf.Abs(dir.y));   // out to the square border
+            var list = new List<Vector2>();
+            for (float r = r0; r <= r1; r += 2.5f)
+                list.Add(c + dir * r + perp * (Mathf.Sin(r * 0.07f + phase) * pathMeander * Mathf.SmoothStep(0f, 1f, (r - r0) / 10f)));
+            pathPoints[i] = list;
+        }
+    }
+
+    /// <summary>True if (x, z) is on a path or within margin metres of its edge.</summary>
+    public bool InCorridor(float x, float z, float margin)
+    {
+        EnsurePaths();
+        float reach = pathWidth * 0.5f + margin, reach2 = reach * reach;
+        var p = new Vector2(x, z);
+        foreach (var list in pathPoints)
+            for (int k = 0; k + 1 < list.Count; k++)
+            {
+                var a = list[k]; var ab = list[k + 1] - a; float t = Mathf.Clamp01(Vector2.Dot(p - a, ab) / Mathf.Max(0.0001f, ab.sqrMagnitude));
+                if ((a + ab * t - p).sqrMagnitude < reach2) return true;
+            }
+        return false;
+    }
+
+    /// <summary>Adds points along the paths as extra obstacles (position, radius / 1.6) for resources, bushes and props.</summary>
+    public void AppendPathFootprints(List<Vector2> positions, List<float> radii)
+    {
+        EnsurePaths();
+        foreach (var list in pathPoints) for (int k = 0; k < list.Count; k++) { positions.Add(list[k]); radii.Add((pathWidth * 0.5f + 0.8f) / 1.6f); }
+    }
     public float ClearRadius => clearRadius;
     /// <summary>Average radius of the clearing (the fog ring and the squirrels use it as a rough size).</summary>
     public float MeanPlainRadius => clearRadius * Mathf.Sqrt(Mathf.Max(0.1f, plainStretch.x * plainStretch.y)) + bayDepth * 0.25f;
@@ -254,6 +311,7 @@ public class ForestGenerator : MonoBehaviour
 
             float r = Mathf.Sqrt(x * x + z * z);
             if (r < ClearRadiusAt(x, z)) continue; // keep the open arena clear
+            if (pathCount > 0 && InCorridor(x, z, 1.2f)) continue;   // the paths stay free of trees
 
             float spacing = SpacingAt(x, z, r);
 

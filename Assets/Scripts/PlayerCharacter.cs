@@ -74,6 +74,13 @@ public class PlayerCharacter : NetworkBehaviour
         model.Show(bodyRenderer.transform, chosen, modelWolf, mat, mat != null ? mat.color : Color.white, IsOwner);
         if (model.Active) bodyRenderer.enabled = false;
 
+        // the slot bar (1-4 / mouse wheel): only the owner has one, and it follows the chosen character
+        if (IsOwner)
+        {
+            var bar = GetComponent<Hotbar>();
+            if (chosen) { if (bar == null) bar = gameObject.AddComponent<Hotbar>(); bar.Configure(modelWolf); }
+        }
+
         // Exactly one controller runs per player. This happens on every copy (owner and remote), so remote
         // players are sized/crouched by the same controller as on their own screen.
         bool wolf = chosen && options[selected.Value].usesWolfController;

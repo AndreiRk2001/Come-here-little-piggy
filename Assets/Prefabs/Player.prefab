@@ -587,7 +587,7 @@ MonoBehaviour:
   roofSamePlaceDistance: 2
   maxPlaceDistance: 7
   serverDistanceTolerance: 3
-  halfExtent: 64
+  halfExtent: 69
   placeCooldown: 0.4
 --- !u!114 &6248137849130596877
 MonoBehaviour:

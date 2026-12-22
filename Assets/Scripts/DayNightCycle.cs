@@ -423,6 +423,7 @@ public class DayNightCycle : NetworkBehaviour
         if (shownDaylight < 0f || lightingCatchUpSeconds <= 0f) shownDaylight = target;
         else shownDaylight = Mathf.MoveTowards(shownDaylight, target, Time.deltaTime / lightingCatchUpSeconds);
         float d = shownDaylight;
+        Shader.SetGlobalFloat("_CollectSparkleDay", d);   // the collectable stars fade with the light (see CollectSparkle.shader)
         float sunset = SunsetAmount();
 
         if (sun != null)

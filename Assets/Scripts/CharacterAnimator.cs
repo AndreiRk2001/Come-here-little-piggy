@@ -15,6 +15,7 @@ public class CharacterAnimator : MonoBehaviour
     {
         public Transform root, hips, legL, legR, kneeL, kneeR, armL, armR, head, torso;
         public Transform[] tail = new Transform[0];
+        public GameObject toolBuild, toolSledge;   // the Pig tools (inactive until selected)
         public float thighLen, shinLen;   // metres: needed to keep the feet on the ground when the knees bend
     }
 
@@ -51,6 +52,12 @@ public class CharacterAnimator : MonoBehaviour
     [Tooltip("Body turn speed while moving: the body turns to face where the player looks.")]
     [SerializeField] private float movingTurnSpeed = 540f;
 
+    [Header("Hiding in a bush")]
+    [Tooltip("A hidden Pig also sinks this far (metres) into the bush, so its ears come out of the leaves instead of floating above them.")]
+    [SerializeField] private float hiddenSink = 0.5f;
+    [Tooltip("How far the ear bases are ABOVE the leaves (negative = below them, so the ears come out of the leaves). The ears are about 0.2 m tall.")]
+    [SerializeField] private float earRise = -0.06f;
+
     [Header("Idle")]
     [SerializeField] private float breathAmount = 0.02f;
     [SerializeField] private float breathSpeed = 1.8f;
@@ -76,6 +83,29 @@ public class CharacterAnimator : MonoBehaviour
     private float bodyYaw, bodyOffset; private bool yawReady;
     private CharacterModel model;
     private BushField bushes;
+    private float superBlend;
+    private float gallopPhase;
+    [Header("Super sprint gallop (a running dog)")]
+    [Tooltip("How far the body leans forward (90 = horizontal).")]
+    [SerializeField] private float gallopLean = 78f;
+    [SerializeField] private float gallopFrontSwing = 34f;
+    [SerializeField] private float gallopHindSwing = 30f;
+    [Tooltip("How far the hips go down on four legs, so the front legs reach the ground.")]
+    [SerializeField] private float gallopHipDrop = 0.6f;
+    [Tooltip("Strides per second at full speed.")]
+    [SerializeField] private float galloprate = 2.8f;
+    private float buildSwingT = -1f, buildLean;
+    [Header("Tools in hand")]
+    [Tooltip("The arm pose (pitch, roll) of the two arms while a Pig holds the sledgehammer.")]
+    [SerializeField] private float SledgeArmL = -59f, SledgeArmR = -90f, SledgeRollL = 19f, SledgeRollR = -19f;
+    [Tooltip("How long the hammering animation lasts when a piece is built.")]
+    [SerializeField] private float buildSwingSeconds = 0.55f;
+    [Tooltip("Pitch of the right arm while it holds the small hammer (-90 = straight out in front).")]
+    [SerializeField] private float BuildArmRest = -62f;
+    /// <summary>Called (on every peer) when this Pig has just built something: a quick hammer blow.</summary>
+    public void PlayBuildSwing() { buildSwingT = 0f; }
+    private bool hiddenNow; private float sinkAmount; private int hiddenBushIndex = -1; private float sinkDepth;
+    private const float PigEarBaseHeight = 1.93f;   // height of the ear bases above the feet when standing (CharacterModel)
 
     public void Bind(Rig newRig, bool isWolf)
     {
@@ -136,11 +166,13 @@ public class CharacterAnimator : MonoBehaviour
 
         bool alive = health == null || !health.IsSpawned || health.IsAlive;
 
-        // A Pig in a bush is hidden: only its ears stay visible (everybody works this out from the position, nothing is sent).
-        if (!wolf && model != null)
+        // A Pig hiding in a bush (it pressed E): only its ears stay visible. The state is synchronised by the server.
+        if (!wolf && model != null && pigController != null)
         {
             if (bushes == null) bushes = FindAnyObjectByType<BushField>();
-            model.SetHidden(alive && bushes != null && bushes.IsInside(transform.position));
+            hiddenNow = alive && pigController.IsHiding;
+            hiddenBushIndex = pigController.HiddenBush;
+            model.SetHidden(hiddenNow);
         }
 
         // Body and head: the body follows the camera with a delay, the head shows the rest. All angles are normalised to -180..180,
@@ -177,15 +209,74 @@ public class CharacterAnimator : MonoBehaviour
         if (airborne) { legL = -22f; legR = 14f; kneeL = 35f; kneeR = 10f; armL = -20f; armR = -20f; armRoll = 22f; }   // a simple jump pose
         if (!alive) { legL = legR = armL = armR = kneeL = kneeR = 0f; }
 
+        // the tool in the hands (the slot is synchronised, so everybody sees it): a small hammer in the right hand, or a sledgehammer in both
+        int held = !wolf && pigController != null && alive ? pigController.HeldSlot : -1;
+        if (rig.toolBuild != null && rig.toolBuild.activeSelf != (held == 0)) rig.toolBuild.SetActive(held == 0);
+        if (rig.toolSledge != null && rig.toolSledge.activeSelf != (held == 1)) rig.toolSledge.SetActive(held == 1);
+        float rollL = -armRoll, rollR = armRoll;
+        if (held != 0) { buildSwingT = -1f; buildLean = 0f; }
+        if (held == 1) { armL = SledgeArmL + armL * 0.1f; armR = SledgeArmR + armR * 0.1f; rollL = SledgeRollL; rollR = SledgeRollR; }   // both hands on the handle, across the body
+        else if (held == 0)
+        {
+            // the small hammer is held out in front of the belly; when something is built it is raised and brought down
+            float pose = BuildArmRest;
+            if (buildSwingT >= 0f)
+            {
+                buildSwingT += dt;
+                float k = buildSwingT / Mathf.Max(0.1f, buildSwingSeconds);
+                if (k >= 1f) buildSwingT = -1f;
+                else if (k < 0.42f) pose = Mathf.Lerp(BuildArmRest, -150f, Mathf.SmoothStep(0f, 1f, k / 0.42f));            // raise
+                else if (k < 0.6f) pose = Mathf.Lerp(-150f, -40f, (k - 0.42f) / 0.18f);                                    // the blow
+                else pose = Mathf.Lerp(-40f, BuildArmRest, Mathf.SmoothStep(0f, 1f, (k - 0.6f) / 0.4f));                  // back
+                buildLean = k < 0.42f ? 0f : (k < 0.6f ? 10f : Mathf.Lerp(10f, 0f, (k - 0.6f) / 0.4f));
+            }
+            armR = pose + armR * 0.1f; rollR = 0f;   // no roll: the hammer stays held out in front, across the body, not against the belly
+        }
+
+        // SUPER SPRINT: the Wolf gallops like a dog: body nearly horizontal, all four legs on the ground, the head forward.
+        superBlend = Mathf.MoveTowards(superBlend, (wolf && alive && wolfController != null && wolfController.IsSuper) ? 1f : 0f, 6f * dt);
+        float torsoLean = 0f, headCounter = 0f;
+        if (superBlend > 0.001f)
+        {
+            gallopPhase += dt * Mathf.PI * 2f * Mathf.Lerp(1.2f, galloprate, Mathf.Clamp01(speedFlat / 6f));
+            float g = gallopPhase;
+            torsoLean = superBlend * (gallopLean + 5f * Mathf.Sin(g * 2f));   // the whole upper body (hips group: arms, head, torso) tips forward, the spine bobs with every stride
+            headCounter = -torsoLean + superBlend * 14f;                                              // the head stays up and looks ahead
+            // front legs (the arms) reach forward and pull back together, a little apart; hind legs push the same way, half a stride later
+            float frontL = Mathf.Sin(g) * gallopFrontSwing, frontR = Mathf.Sin(g + 0.45f) * gallopFrontSwing;
+            float hindL = Mathf.Sin(g + 3.0f) * gallopHindSwing, hindR = Mathf.Sin(g + 3.45f) * gallopHindSwing;
+            armL = Mathf.Lerp(armL, -gallopLean + frontL, superBlend); armR = Mathf.Lerp(armR, -gallopLean + frontR, superBlend);
+            rollL = Mathf.Lerp(rollL, 0f, superBlend); rollR = Mathf.Lerp(rollR, 0f, superBlend);
+            legL = Mathf.Lerp(legL, -gallopLean + hindL, superBlend); legR = Mathf.Lerp(legR, -gallopLean + hindR, superBlend);
+            kneeL = Mathf.Lerp(kneeL, 20f + Mathf.Max(0f, Mathf.Cos(g + 3.0f)) * 55f, superBlend); kneeR = Mathf.Lerp(kneeR, 20f + Mathf.Max(0f, Mathf.Cos(g + 3.45f)) * 55f, superBlend);
+        }
+        float legCrouch = crouch * (1f - 0.65f * superBlend);   // on four legs the hips stay higher than in a squat
         // crouch: the thighs swing forward, the shins back, the hips go down; the feet stay where they are
-        float thighRad = crouch * crouchThighDegrees * Mathf.Deg2Rad, shinRad = 0f, drop = 0f;
+        float thighRad = legCrouch * crouchThighDegrees * Mathf.Deg2Rad, shinRad = 0f, drop = 0f;
         if (rig.thighLen > 0f && rig.shinLen > 0f && crouch > 0.001f)
         {
             shinRad = Mathf.Asin(Mathf.Clamp(rig.thighLen * Mathf.Sin(thighRad) / rig.shinLen, -1f, 1f));
             drop = (rig.thighLen + rig.shinLen) - (rig.thighLen * Mathf.Cos(thighRad) + rig.shinLen * Mathf.Cos(shinRad));
         }
         float thighDeg = -thighRad * Mathf.Rad2Deg, crouchKnee = (thighRad + shinRad) * Mathf.Rad2Deg;
-        if (rig.hips != null) rig.hips.localPosition = new Vector3(0f, -drop, 0f);
+        sinkAmount = Mathf.MoveTowards(sinkAmount, hiddenNow ? 1f : 0f, 4f * dt);
+        // the hidden Pig sinks so that the bases of its ears sit just under the top of THIS bush: the ears come out of the leaves
+        // The hidden Pig sinks until the bases of BOTH ears are a little under the real leaves at the place where each ear stands.
+        // This is measured every frame from the ears themselves, so it holds for every bush size and shape and for whatever the head does.
+        if (hiddenNow && bushes != null && hiddenBushIndex >= 0 && model != null && sinkAmount > 0.99f)
+        {
+            float worst = float.MinValue;
+            foreach (var ear in model.EarTransforms)
+            {
+                float surface = bushes.SurfaceHeight(hiddenBushIndex, ear.position.x, ear.position.z);
+                if (surface < 0f) surface = bushes.TopHeight(hiddenBushIndex) * 0.75f;   // an ear just outside the leaves: use a typical height
+                worst = Mathf.Max(worst, ear.position.y - (surface + earRise));
+            }
+            if (worst > float.MinValue) sinkDepth = Mathf.Clamp(sinkDepth + worst * 0.5f, 0f, 1.6f);
+        }
+        else if (!hiddenNow) sinkDepth = hiddenSink;   // the starting guess for the next time
+        if (rig.hips != null) rig.hips.localPosition = new Vector3(0f, -drop - sinkDepth * sinkAmount - superBlend * gallopHipDrop, 0f);
+        if (rig.hips != null) rig.hips.localRotation = Quaternion.Euler(torsoLean, 0f, 0f);
 
         // idle: slow breathing and a small head movement
         float breath = Mathf.Sin(clock * breathSpeed);
@@ -214,23 +305,24 @@ public class CharacterAnimator : MonoBehaviour
 
         Set(rig.legL, legL + thighDeg, 0f, 0f); Set(rig.legR, legR + thighDeg, 0f, 0f);
         Set(rig.kneeL, kneeL + crouchKnee, 0f, 0f); Set(rig.kneeR, kneeR + crouchKnee, 0f, 0f);
-        float crouchArm = -crouch * 22f;
-        Set(rig.armL, armL + crouchArm + (attackWeight > 0f ? 18f : 0f), 0f, -armRoll);
-        Set(rig.armR, attackWeight > 0f ? attackArm : armR + crouchArm, attackWeight > 0f ? -8f : 0f, armRoll);
+        // super sprint: the Wolf runs on four legs: the body leans far forward and the arms reach to the ground like front legs
+        float crouchArm = -crouch * 22f * (1f - superBlend);
+        Set(rig.armL, armL + crouchArm + (attackWeight > 0f ? 18f : 0f), 0f, rollL);
+        Set(rig.armR, attackWeight > 0f ? attackArm : armR + crouchArm, attackWeight > 0f ? -8f : 0f, rollR);
         if (rig.torso != null)
         {
             rig.torso.localScale = new Vector3(1f, 1f + breath * breathAmount * idleWeight, 1f + breath * breathAmount * 0.5f * idleWeight);
-            rig.torso.localRotation = Quaternion.Euler(attackLean + crouch * crouchLeanDegrees + Mathf.Abs(step) * 3f * walkAmount, 0f, step * 3f * walkAmount);
+            rig.torso.localRotation = Quaternion.Euler(attackLean + buildLean + crouch * (1f - superBlend) * crouchLeanDegrees + Mathf.Abs(step) * 3f * walkAmount, 0f, step * 3f * walkAmount);
         }
         if (rig.head != null)
-            rig.head.localRotation = Quaternion.Euler(Mathf.Sin(clock * 0.9f) * 3f * idleWeight - attackLean * 0.5f - crouch * crouchLeanDegrees * 0.8f + lookPitch, headYaw + Mathf.Sin(clock * 0.6f) * 6f * idleWeight, 0f);
+            rig.head.localRotation = Quaternion.Euler(headCounter + Mathf.Sin(clock * 0.9f) * 3f * idleWeight - attackLean * 0.5f - crouch * (1f - superBlend) * crouchLeanDegrees * 0.8f + lookPitch, headYaw + Mathf.Sin(clock * 0.6f) * 6f * idleWeight, 0f);
 
         // tail: a wave along the segments, bigger when running
         for (int i = 0; i < rig.tail.Length; i++)
         {
             if (rig.tail[i] == null) continue;
-            float wave = Mathf.Sin(clock * (2.2f + walkAmount * 2f) - i * 0.9f);
-            rig.tail[i].localRotation = Quaternion.Euler(Mathf.Sin(clock * 1.1f - i) * 6f + (airborne ? -12f : 0f) + crouch * 10f, wave * (14f + 14f * walkAmount), 0f);
+            // a single stiff piece at 135 degrees to the body, completely static (no wagging, also not while running)
+            rig.tail[i].localRotation = Quaternion.Euler(-45f, 0f, 0f);
         }
     }
 

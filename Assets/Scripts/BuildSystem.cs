@@ -70,6 +70,8 @@ public class BuildSystem : NetworkBehaviour
     private WolfController wolf;
     private Health health;
     private Inventory inventory;
+    private Hotbar hotbar;
+    private int seenHotbarPresses;
     private Camera playerCamera;
     private ResourceField resourceField;
 
@@ -114,7 +116,7 @@ public class BuildSystem : NetworkBehaviour
 
     /// <summary>Only Pigs build: not the Wolf, not a dead player, not someone still choosing a character.</summary>
     public bool CanBuild =>
-        character != null && character.HasChosen && (wolf == null || !wolf.enabled) && (health == null || health.IsAlive);
+        character != null && character.HasChosen && (wolf == null || !wolf.enabled) && (health == null || health.IsAlive) && !(TryGetComponent(out FirstPersonController pig) && pig.IsHiding);
 
     private void Awake()
     {
@@ -148,6 +150,27 @@ public class BuildSystem : NetworkBehaviour
         if (!IsSpawned || !IsOwner || catalog == null) return;
 
         if (!CanBuild) { CloseAll(false); return; }
+
+        // Building needs the building hammer in the hand (slot 1). B brings it out; any other slot puts the build modes away.
+        if (hotbar == null) hotbar = GetComponent<Hotbar>();
+        if (hotbar != null)
+        {
+            var kbNow = Keyboard.current;
+            bool bDown = kbNow != null && kbNow[menuKey].isPressed;
+            if (bDown && !wasMenuKey && !hotbar.BuildSelected) hotbar.Select(0);
+            if (!hotbar.BuildSelected)
+            {
+                if (menuOpen || selected >= 0) CloseAll(true);
+                wasMenuKey = bDown;
+                return;
+            }
+            // Pressing 1 pops the build menu up (a test): with the cursor free you pick the material and the piece with the mouse; pressing 1 again closes it
+            if (hotbar.Presses != seenHotbarPresses)
+            {
+                seenHotbarPresses = hotbar.Presses;
+                if (hotbar.LastPressed == 0) { if (menuOpen) SetMenu(false); else { if (selected >= 0) CancelPlacement(); SetMenu(true); } }
+            }
+        }
 
         var kb = Keyboard.current; var mouse = Mouse.current;
         bool menuKeyHeld = kb != null && kb[menuKey].isPressed;
@@ -689,14 +712,14 @@ public class BuildSystem : NetworkBehaviour
             var style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(18f * scale) };
             style.normal.textColor = Color.white;
             string line1 = item.displayName + " (" + SelectedMaterial.ToString().ToUpper() + ")   |   Cost: " + catalog.CostText(item, SelectedMaterial) + "   |   SNAPPING: " + (snapping ? "ON" : "OFF") + " [" + snapToggleKey + "]";
-            GUI.Label(new Rect(0, Screen.height - 118f * scale, Screen.width, 28f * scale), line1, style);
+            GUI.Label(new Rect(0, Screen.height - 176f * scale, Screen.width, 28f * scale), line1, style);
             string line2 = "[LMB] Place    [Left/Right] Material    [" + rotateKey + "/" + rotateBackKey + "] Rotate    [RMB / " + menuKey + " / Esc] Cancel";
-            GUI.Label(new Rect(0, Screen.height - 92f * scale, Screen.width, 28f * scale), line2, style);
+            GUI.Label(new Rect(0, Screen.height - 150f * scale, Screen.width, 28f * scale), line2, style);
             if (!string.IsNullOrEmpty(ghostReason))
             {
                 style.fontSize = Mathf.RoundToInt(24f * scale);
                 style.normal.textColor = new Color(1f, 0.4f, 0.4f);
-                GUI.Label(new Rect(0, Screen.height - 62f * scale, Screen.width, 32f * scale), ghostReason, style);
+                GUI.Label(new Rect(0, Screen.height - 120f * scale, Screen.width, 32f * scale), ghostReason, style);
             }
         }
 

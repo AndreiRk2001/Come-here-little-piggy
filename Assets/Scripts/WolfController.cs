@@ -45,6 +45,24 @@ public class WolfController : NetworkBehaviour
     [SerializeField] private float sprintFovBoost = 12f;
     [SerializeField] private float fovChangeSpeed = 8f;
 
+    [Header("Super sprint (day, in the forest)")]
+    [Tooltip("Speed of the super sprint in metres per second (before the speed perks).")]
+    [SerializeField] private float superRunSpeed = 12f;
+    [Tooltip("Seconds the bar lasts while running.")]
+    [SerializeField] private float superSeconds = 7f;
+    [Tooltip("Seconds to fill the empty bar again. It must be full before the next use.")]
+    [SerializeField] private float superRefillSeconds = 20f;
+    [Tooltip("When the day ends in the middle of a super sprint the bar empties in this many seconds.")]
+    [SerializeField] private float superNightDrainSeconds = 1f;
+    [Tooltip("Two presses of Shift within this time start it.")]
+    [SerializeField] private float superDoubleTapSeconds = 0.3f;
+    [SerializeField] private float superFovBoost = 14f;
+    [Header("After a landed hit")]
+    [Tooltip("The Wolf is slowed for this many seconds after hitting a Pig (it cannot sprint meanwhile).")]
+    [SerializeField] private float hitSlowSeconds = 1.5f;
+    [Tooltip("Speed multiplier while slowed (0.5 = half).")]
+    [SerializeField] private float hitSlowFactor = 0.5f;
+
     [Header("Crouch")]
     [Tooltip("Speed multiplier while crouching (0.85 = -15%).")]
     [SerializeField] private float crouchSpeedMultiplier = 0.85f;
@@ -64,6 +82,18 @@ public class WolfController : NetworkBehaviour
     private readonly NetworkVariable<bool> netCrouching = new NetworkVariable<bool>(
         false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
     // Look pitch in whole degrees (owner writes), so the head of remote players looks up and down with their camera.
+    // The super sprint (owner writes) so everyone sees the Wolf run on four legs.
+    private readonly NetworkVariable<bool> netSuper = new NetworkVariable<bool>(
+        false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
+    public bool IsSuper => netSuper.Value;
+    private float superBar = 1f, lastShiftTap = -9f, slowUntil;
+    private bool superActive, superRecharging;
+    /// <summary>0..1: how full the super-sprint bar is (owner).</summary>
+    public float SuperBar => superBar;
+    /// <summary>Owner: slows the Wolf for a moment (after it hit a Pig).</summary>
+    public void SlowDown() { if (IsOwner) slowUntil = Time.time + hitSlowSeconds; }
+    private SquirrelManager squirrels;
+    private SquirrelManager Squirrels { get { if (squirrels == null) squirrels = FindAnyObjectByType<SquirrelManager>(); return squirrels; } }
     private readonly NetworkVariable<sbyte> netPitch = new NetworkVariable<sbyte>(
         0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
     /// <summary>Look pitch in degrees on every peer: positive = looking down.</summary>
@@ -110,6 +140,7 @@ public class WolfController : NetworkBehaviour
 
     private void OnDisable()
     {
+        if (IsOwner) Shader.SetGlobalFloat("_CollectSparkleHide", 0f);
         // Stopped being the active controller: hand a pig-sized body back.
         if (controller == null) return;
 
@@ -154,6 +185,7 @@ public class WolfController : NetworkBehaviour
         if (!IsSpawned) return;
 
         UpdateCrouchVisuals(); // every copy, so remote Wolves are sized and crouch correctly
+        if (IsOwner) Shader.SetGlobalFloat("_CollectSparkleHide", character != null && character.HasChosen ? 1f : 0f);   // the Wolf does not see the collectable stars: they are for the Pigs
 
         if (!IsOwner || !CanControl) return;
 
@@ -215,24 +247,51 @@ public class WolfController : NetworkBehaviour
             sprintHeld = keyboard.leftShiftKey.isPressed || keyboard.rightShiftKey.isPressed;
             crouchHeld = keyboard.leftCtrlKey.isPressed || keyboard.cKey.isPressed;
         }
+        var perks = Squirrels;
+        bool offerOpen = perks != null && perks.LocalOfferOpen;   // choosing a perk card: the Wolf stands still
+        if (offerOpen) { input = Vector2.zero; jumpPressed = false; sprintHeld = false; crouchHeld = false; }
         input = Vector2.ClampMagnitude(input, 1f);
+
+        // SUPER SPRINT: double-tap Shift, by day, in the forest, with a full bar. Once started it cannot be stopped: only an empty bar ends it.
+        if (cycle == null) cycle = FindAnyObjectByType<DayNightCycle>();
+        bool day = cycle != null && cycle.WolfRestricted;
+        if (keyboard != null && !offerOpen && (keyboard.leftShiftKey.wasPressedThisFrame || keyboard.rightShiftKey.wasPressedThisFrame))
+        {
+            if (Time.time - lastShiftTap < superDoubleTapSeconds && day && !superActive && !superRecharging && superBar >= 0.999f) { superActive = true; lastShiftTap = -9f; }
+            else lastShiftTap = Time.time;
+        }
+        if (superActive)
+        {
+            superBar -= Time.deltaTime / Mathf.Max(0.05f, day ? superSeconds : superNightDrainSeconds);   // at dusk the bar runs out at once
+            if (superBar <= 0f) { superBar = 0f; superActive = false; superRecharging = true; }
+        }
+        else if (superRecharging)
+        {
+            superBar += Time.deltaTime / Mathf.Max(0.1f, superRefillSeconds);
+            if (superBar >= 1f) { superBar = 1f; superRecharging = false; }
+        }
+        if (netSuper.Value != superActive) netSuper.Value = superActive;
+        bool slowed = Time.time < slowUntil;
 
         // Crouch (hold). Sync to other players only when it changes.
         if (netCrouching.Value != crouchHeld)
             netCrouching.Value = crouchHeld;
 
         bool crouching = crouchHeld;
-        bool sprinting = sprintHeld && !crouching && input.sqrMagnitude > 0.01f;
+        bool sprinting = sprintHeld && !crouching && !slowed && input.sqrMagnitude > 0.01f;
 
         float speed = walkSpeed;
-        if (crouching) speed *= crouchSpeedMultiplier;
-        else if (sprinting) speed *= sprintMultiplier;
+        if (superActive) speed = superRunSpeed;
+        else if (crouching) speed *= crouchSpeedMultiplier;
+        else if (sprinting) speed *= sprintMultiplier * (perks != null ? perks.PerkSprintMultiplier : 1f);
+        if (perks != null) speed *= perks.PerkSpeedMultiplier;
+        if (slowed) speed *= hitSlowFactor;
 
         // FOV widens while sprinting.
         if (playerCamera != null)
         {
             float punch = Time.time < fovPunchUntil ? fovPunch * ((fovPunchUntil - Time.time) / fovPunchTotal) : 0f;   // the swing kick fades out
-            float targetFov = baseFov + (sprinting ? sprintFovBoost : 0f) + punch;
+            float targetFov = baseFov + (superActive ? superFovBoost : sprinting ? sprintFovBoost : 0f) + punch;
             playerCamera.fieldOfView = Mathf.Lerp(playerCamera.fieldOfView, targetFov, fovChangeSpeed * Time.deltaTime);
         }
 
@@ -241,7 +300,7 @@ public class WolfController : NetworkBehaviour
             verticalVelocity = -2f; // keep the controller pressed to the ground
 
         if (grounded && jumpPressed)
-            verticalVelocity = Mathf.Sqrt(jumpHeight * -2f * gravity);
+            verticalVelocity = Mathf.Sqrt(jumpHeight * (perks != null ? perks.PerkJumpMultiplier : 1f) * -2f * gravity);
 
         verticalVelocity += gravity * (verticalVelocity < 0f ? fallGravityMultiplier : 1f) * Time.deltaTime;
 
@@ -324,10 +383,53 @@ public class WolfController : NetworkBehaviour
         if (TryGetComponent(out Unity.Netcode.Components.NetworkTransform nt)) nt.Teleport(position, transform.rotation, transform.localScale);
     }
 
+    // ---- HUD: the super-sprint bar and the speed lines (owner only)
+    private void OnGUI()
+    {
+        if (!IsSpawned || !IsOwner || !enabled || !CanControl) return;
+        float scale = Mathf.Clamp(Screen.height / 1080f, 1f, 2f);
+        var white = Texture2D.whiteTexture;
+        GUI.depth = -10;
+
+        if (superActive)   // streaks along the left and right edges, rushing outwards (the Mirror's Edge feel)
+        {
+            for (int i = 0; i < 34; i++)
+            {
+                float seed = i * 0.6180339f;
+                float t = Mathf.Repeat(Time.time * (2.6f + 0.9f * Mathf.Repeat(seed * 7f, 1f)) + seed, 1f);
+                float y = Mathf.Lerp(0.1f, 0.9f, Mathf.Repeat(seed * 13.7f, 1f)) * Screen.height;
+                bool left = (i & 1) == 0;
+                float inner = Screen.width * 0.2f, edge = -Screen.width * 0.08f;   // stay near the edges and leave the screen
+                float from = Mathf.Lerp(inner, edge, t);   // starts near the middle of each side and flies out to the edge
+                float len = Screen.width * (0.06f + 0.12f * t);
+                float alpha = Mathf.Sin(t * Mathf.PI) * 0.45f;
+                GUI.color = new Color(1f, 1f, 1f, alpha);
+                float x = left ? from : Screen.width - from - len;
+                GUI.DrawTexture(new Rect(x, y, len, (1.5f + 2.5f * Mathf.Repeat(seed * 3f, 1f)) * scale), white);
+            }
+            GUI.color = Color.white;
+        }
+
+        // the bar is shown by day (so the Wolf knows it can use it) and while it refills
+        bool day = cycle != null && cycle.WolfRestricted;
+        if (!(day || superRecharging || superActive)) return;
+        float w = 260f * scale, h = 12f * scale;
+        var rect = new Rect((Screen.width - w) * 0.5f, Screen.height - 110f * scale, w, h);
+        GUI.color = new Color(0f, 0f, 0f, 0.6f); GUI.DrawTexture(new Rect(rect.x - 2f, rect.y - 2f, rect.width + 4f, rect.height + 4f), white);
+        bool ready = !superActive && !superRecharging && superBar >= 0.999f;
+        GUI.color = superRecharging ? new Color(0.5f, 0.5f, 0.55f) : (superActive ? new Color(1f, 0.75f, 0.2f) : new Color(0.4f, 0.9f, 1f));
+        GUI.DrawTexture(new Rect(rect.x, rect.y, rect.width * superBar, rect.height), white);
+        GUI.color = Color.white;
+        var style = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(14f * scale), alignment = TextAnchor.MiddleCenter };
+        string text = superActive ? "SUPER SPRINT" : superRecharging ? "RECHARGING" : (day ? "SUPER SPRINT READY - DOUBLE TAP SHIFT" : "SUPER SPRINT (DAY, IN THE FOREST)");
+        style.normal.textColor = Color.black; GUI.Label(new Rect(rect.x + 1f, rect.y - 22f * scale + 1f, rect.width, 20f * scale), text, style);
+        style.normal.textColor = ready ? new Color(0.7f, 0.95f, 1f) : Color.white; GUI.Label(new Rect(rect.x, rect.y - 22f * scale, rect.width, 20f * scale), text, style);
+    }
+
     /// <summary>Applies the crouch pose on top of the Wolf's standing body: collider, eye height and mesh.</summary>
     private void UpdateCrouchVisuals()
     {
-        float target = netCrouching.Value ? 1f : 0f;
+        float target = netCrouching.Value || netSuper.Value ? 1f : 0f;   // the super sprint is run on four legs, as low as a crouch
         crouchAmount = Mathf.MoveTowards(crouchAmount, target, crouchTransitionSpeed * Time.deltaTime);
 
         float factor = Mathf.Lerp(1f, crouchHeightFactor, crouchAmount);

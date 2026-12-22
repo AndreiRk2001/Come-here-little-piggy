@@ -28,6 +28,12 @@ public class CharacterModel : MonoBehaviour
     private readonly List<Renderer> allRenderers = new List<Renderer>();
     private readonly List<Renderer> earRenderers = new List<Renderer>();
     private bool hidden;
+    private Material lastBase;
+    /// <summary>A tinted copy of the model material (for tools shown in the owner view). The caller destroys it.</summary>
+    public Material MakeToolMaterial(Color colour) { if (lastBase == null) return null; var m = new Material(lastBase) { hideFlags = HideFlags.DontSave }; if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", colour); if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", null); if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", 0.05f); return m; }
+
+    /// <summary>The two ear parts (empty for the Wolf). Their pivot is the base of the ear.</summary>
+    public System.Collections.Generic.List<Transform> EarTransforms { get { var l = new System.Collections.Generic.List<Transform>(); foreach (var r in earRenderers) if (r != null) l.Add(r.transform); return l; } }
 
     /// <summary>True while a model is built and the capsule must not be drawn / stretched.</summary>
     public bool Active => root != null;
@@ -47,13 +53,14 @@ public class CharacterModel : MonoBehaviour
         IsWolfModel = wolf;
 
         allRenderers.Clear(); earRenderers.Clear(); hidden = false;
+        lastBase = baseMaterial;
         var anim = new CharacterAnimator.Rig();
         anim.root = root;
         if (wolf) BuildWolf(baseMaterial, anim); else BuildPig(baseMaterial, accent, anim);
 
-        foreach (var r in root.GetComponentsInChildren<Renderer>()) { allRenderers.Add(r); if (r.name == "EarL" || r.name == "EarR") earRenderers.Add(r); }
+        foreach (var r in root.GetComponentsInChildren<Renderer>(true)) { allRenderers.Add(r); if (r.name == "EarL" || r.name == "EarR") earRenderers.Add(r); }
         if (hideFromOwner)
-            foreach (var r in root.GetComponentsInChildren<Renderer>()) r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly;
+            foreach (var r in root.GetComponentsInChildren<Renderer>(true)) r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly;   // including the tools that are switched off right now
 
         var animator = GetComponent<CharacterAnimator>();
         if (animator == null) animator = gameObject.AddComponent<CharacterAnimator>();
@@ -149,7 +156,7 @@ public class CharacterModel : MonoBehaviour
     {
         var hips = Pivot(root, "Hips", Vector3.zero); rig.hips = hips;   // everything above the feet hangs from here: crouching lowers it and bends the knees
         var skin = Tint(baseMaterial, pigSkin); var snoutMat = Tint(baseMaterial, pigSnout);
-        var black = Tint(baseMaterial, new Color(0.06f, 0.06f, 0.07f)); var accentMat = Tint(baseMaterial, accent);
+        var black = Tint(baseMaterial, new Color(0.06f, 0.06f, 0.07f));
 
         // legs (hip pivots) with black hooves
         rig.legL = Pivot(hips, "LegL", new Vector3(-0.22f, -0.22f, 0f)); rig.legR = Pivot(hips, "LegR", new Vector3(0.22f, -0.22f, 0f));
@@ -167,7 +174,6 @@ public class CharacterModel : MonoBehaviour
         rig.torso = Pivot(hips, "Torso", new Vector3(0f, 0.12f, 0f));
         Part(rig.torso, "Belly", sphere, skin, Vector3.zero, new Vector3(0.95f, 1.05f, 0.85f));
         Part(rig.torso, "Navel", sphere, black, new Vector3(0f, -0.05f, 0.42f), Vector3.one * 0.05f);
-        Part(rig.torso, "Scarf", cylinder, accentMat, new Vector3(0f, 0.46f, 0f), new Vector3(0.52f, 0.035f, 0.46f));   // the colour of this pig's character
         Part(hips, "Tail", sphere, skin, new Vector3(0f, -0.08f, -0.44f), Vector3.one * 0.11f);
 
         // arms (shoulder pivots) with black hands
@@ -177,6 +183,24 @@ public class CharacterModel : MonoBehaviour
             Part(arm, "Arm", capsule, skin, new Vector3(0f, -0.28f, 0f), new Vector3(0.2f, 0.3f, 0.2f));
             Part(arm, "Hand", sphere, black, new Vector3(0f, -0.62f, 0f), Vector3.one * 0.22f);
         }
+
+        // the tools: a small wooden hammer in the right hand (build) and a big sledgehammer held in both hands (demolish)
+        var wood = Tint(baseMaterial, new Color(0.82f, 0.54f, 0.34f)); var hammerHead = Tint(baseMaterial, new Color(0.86f, 0.85f, 0.82f)); var steel = Tint(baseMaterial, new Color(0.3f, 0.32f, 0.38f));
+        // build hammer: held in the right hand in front of the belly, handle across the body, the head clearly visible
+        rig.toolBuild = new GameObject("BuildHammer") { hideFlags = HideFlags.DontSave };
+        rig.toolBuild.transform.SetParent(rig.armR, false); rig.toolBuild.transform.localPosition = new Vector3(0f, -0.6f, 0.0f); rig.toolBuild.transform.localRotation = Quaternion.Euler(70f, 0f, 0f);   // the arm hangs lower; the handle still stands upright, the handle stands upright in the fist
+        Part(rig.toolBuild.transform, "Handle", cylinder, wood, new Vector3(0f, 0.17f, 0f), new Vector3(0.06f, 0.2f, 0.06f));
+        Part(rig.toolBuild.transform, "Head", cylinder, hammerHead, new Vector3(0f, 0.4f, 0f), new Vector3(0.13f, 0.1f, 0.13f), new Vector3(90f, 0f, 0f));
+        rig.toolBuild.SetActive(false);
+        // sledgehammer: held in both hands across the body, the head high on the Pig's right
+        rig.toolSledge = new GameObject("Sledgehammer") { hideFlags = HideFlags.DontSave };
+        // the origin is where the left hand holds the END of the handle; the right hand is higher up the wood, the head far up on the Pig's right
+        rig.toolSledge.transform.SetParent(hips, false); rig.toolSledge.transform.localPosition = new Vector3(-0.3f, 0.15f, 0.46f); rig.toolSledge.transform.localRotation = Quaternion.Euler(22f, 0f, -61.6f);
+        Part(rig.toolSledge.transform, "Handle", cylinder, wood, new Vector3(0f, 0.43f, 0f), new Vector3(0.075f, 0.79f, 0.075f));   // sticks out a little past the lower hand
+        Part(rig.toolSledge.transform, "Head", cylinder, hammerHead, new Vector3(0f, 1.33f, 0f), new Vector3(0.38f, 0.26f, 0.38f), new Vector3(0f, 0f, 90f));
+        Part(rig.toolSledge.transform, "HeadCap", cylinder, steel, new Vector3(-0.27f, 1.33f, 0f), new Vector3(0.4f, 0.04f, 0.4f), new Vector3(0f, 0f, 90f));
+        Part(rig.toolSledge.transform, "HeadCap2", cylinder, steel, new Vector3(0.27f, 1.33f, 0f), new Vector3(0.4f, 0.04f, 0.4f), new Vector3(0f, 0f, 90f));
+        rig.toolSledge.SetActive(false);
 
         // head: round, flat snout with two nostrils, small eyes, pointed ears
         rig.head = Pivot(hips, "Head", new Vector3(0f, 0.6f, 0.02f));
@@ -197,7 +221,7 @@ public class CharacterModel : MonoBehaviour
         var hips = Pivot(root, "Hips", Vector3.zero); rig.hips = hips;
         var fur = Tint(baseMaterial, wolfFur); var shirt = Tint(baseMaterial, wolfShirt); var trousers = Tint(baseMaterial, wolfTrousers);
         var tailMat = Tint(baseMaterial, wolfTail); var black = Tint(baseMaterial, new Color(0.05f, 0.05f, 0.06f));
-        var red = Tint(baseMaterial, new Color(0.85f, 0.1f, 0.1f)); var claw = Tint(baseMaterial, new Color(0.25f, 0.25f, 0.28f));
+        var nosePink = Tint(baseMaterial, new Color(0.74f, 0.32f, 0.44f)); var white = Tint(baseMaterial, new Color(0.96f, 0.96f, 0.94f)); var claw = Tint(baseMaterial, new Color(0.25f, 0.25f, 0.28f));
 
         // legs: fur below, grey trousers on the thigh, big feet with claws
         rig.legL = Pivot(hips, "LegL", new Vector3(-0.22f, -0.35f, 0f)); rig.legR = Pivot(hips, "LegR", new Vector3(0.22f, -0.35f, 0f));
@@ -217,36 +241,55 @@ public class CharacterModel : MonoBehaviour
         rig.torso = Pivot(hips, "Torso", new Vector3(0f, 0.4f, 0f));
         Part(rig.torso, "Pelvis", sphere, trousers, new Vector3(0f, -0.62f, 0f), new Vector3(0.66f, 0.42f, 0.46f));
         Part(rig.torso, "Chest", sphere, fur, new Vector3(0f, 0.05f, 0f), new Vector3(0.7f, 1.1f, 0.5f));
-        Part(rig.torso, "Shirt", sphere, shirt, new Vector3(0f, 0.18f, 0f), new Vector3(0.75f, 0.66f, 0.55f));
-        Part(rig.torso, "ShirtTear", cube, fur, new Vector3(0.12f, -0.1f, 0.26f), new Vector3(0.18f, 0.12f, 0.06f), new Vector3(0f, 0f, 20f));
+        // the shirt covers the whole body down to the trousers
+        Part(rig.torso, "Shirt", sphere, shirt, new Vector3(0f, 0.08f, 0f), new Vector3(0.76f, 1.06f, 0.56f));
 
-        // tail: three segments in a chain
-        var t1 = Pivot(hips, "Tail1", new Vector3(0f, -0.2f, -0.28f));
-        Part(t1, "Seg", capsule, tailMat, new Vector3(0f, 0f, -0.25f), new Vector3(0.17f, 0.25f, 0.17f), new Vector3(90f, 0f, 0f));
-        var t2 = Pivot(t1, "Tail2", new Vector3(0f, 0f, -0.5f));
-        Part(t2, "Seg", capsule, tailMat, new Vector3(0f, 0f, -0.22f), new Vector3(0.15f, 0.22f, 0.15f), new Vector3(90f, 0f, 0f));
-        var t3 = Pivot(t2, "Tail3", new Vector3(0f, 0f, -0.44f));
-        Part(t3, "Seg", capsule, tailMat, new Vector3(0f, 0f, -0.2f), new Vector3(0.13f, 0.2f, 0.13f), new Vector3(90f, 0f, 0f));
-        rig.tail = new[] { t1, t2, t3 };
+        // tail: ONE piece, fixed to the body at 135 degrees (hanging down and back); the animator only sways it a few degrees
+        var t1 = Pivot(hips, "Tail", new Vector3(0f, -0.2f, -0.28f));
+        Part(t1, "Seg", capsule, tailMat, new Vector3(0f, 0f, -0.55f), new Vector3(0.17f, 0.55f, 0.17f), new Vector3(90f, 0f, 0f));
+        rig.tail = new[] { t1 };
 
         // arms: long, with short sleeves and clawed hands
         rig.armL = Pivot(hips, "ArmL", new Vector3(-0.47f, 0.82f, 0f)); rig.armR = Pivot(hips, "ArmR", new Vector3(0.47f, 0.82f, 0f));
         foreach (var arm in new[] { rig.armL, rig.armR })
         {
             Part(arm, "Arm", capsule, fur, new Vector3(0f, -0.55f, 0f), new Vector3(0.19f, 0.6f, 0.19f));
-            Part(arm, "Sleeve", capsule, shirt, new Vector3(0f, -0.14f, 0f), new Vector3(0.25f, 0.17f, 0.25f));
+            Part(arm, "Sleeve", capsule, shirt, new Vector3(0f, -0.3f, 0f), new Vector3(0.26f, 0.34f, 0.26f));   // down to the elbow
             Part(arm, "Hand", sphere, fur, new Vector3(0f, -1.16f, 0f), Vector3.one * 0.2f);
             for (int i = -1; i <= 1; i++) Part(arm, "Claw", cube, claw, new Vector3(i * 0.06f, -1.3f, 0.02f), new Vector3(0.035f, 0.16f, 0.035f));
         }
 
-        // head: long snout, red nose, ears, small eyes
-        rig.head = Pivot(hips, "Head", new Vector3(0f, 1.08f, 0.04f));
-        Part(rig.head, "Skull", sphere, fur, new Vector3(0f, 0.17f, 0f), new Vector3(0.42f, 0.4f, 0.42f));
-        Part(rig.head, "Snout", cylinder, fur, new Vector3(0f, 0.12f, 0.4f), new Vector3(0.2f, 0.26f, 0.16f), new Vector3(90f, 0f, 0f));
-        Part(rig.head, "Nose", sphere, red, new Vector3(0f, 0.15f, 0.67f), Vector3.one * 0.09f);
-        Part(rig.head, "EyeL", cube, black, new Vector3(-0.13f, 0.27f, 0.2f), new Vector3(0.06f, 0.05f, 0.05f));
-        Part(rig.head, "EyeR", cube, black, new Vector3(0.13f, 0.27f, 0.2f), new Vector3(0.06f, 0.05f, 0.05f));
-        Part(rig.head, "EarL", prism, fur, new Vector3(-0.14f, 0.34f, -0.03f), new Vector3(0.15f, 0.28f, 0.1f), new Vector3(0f, 0f, 14f));
-        Part(rig.head, "EarR", prism, fur, new Vector3(0.14f, 0.34f, -0.03f), new Vector3(0.15f, 0.28f, 0.1f), new Vector3(0f, 0f, -14f));
+        // head: a bigger skull, a muzzle that narrows towards a pink nose, a slightly open mouth with triangle teeth,
+        // ears, small eyes and two slanted brows that make him look angry all the time
+        rig.head = Pivot(hips, "Head", new Vector3(0f, 1.03f, 0.04f));
+        Part(rig.head, "Skull", sphere, fur, new Vector3(0f, 0.2f, 0f), new Vector3(0.54f, 0.5f, 0.52f));
+        Part(rig.head, "Muzzle", sphere, fur, new Vector3(0f, 0.15f, 0.42f), new Vector3(0.3f, 0.2f, 0.6f));            // upper jaw, wide at the skull and narrower at the tip
+        Part(rig.head, "MuzzleTip", sphere, fur, new Vector3(0f, 0.15f, 0.62f), new Vector3(0.2f, 0.16f, 0.3f));
+        Part(rig.head, "Nose", sphere, nosePink, new Vector3(0f, 0.19f, 0.78f), new Vector3(0.11f, 0.09f, 0.09f));
+        var jaw = Pivot(rig.head, "Jaw", new Vector3(0f, 0.08f, 0.26f));
+        jaw.localRotation = Quaternion.Euler(9f, 0f, 0f);                                                                  // the mouth is a little open
+        Part(jaw, "LowerJaw", sphere, fur, new Vector3(0f, -0.02f, 0.2f), new Vector3(0.22f, 0.1f, 0.44f));
+        Part(jaw, "Tongue", sphere, nosePink, new Vector3(0f, 0.02f, 0.16f), new Vector3(0.12f, 0.03f, 0.3f));
+        for (int i = 0; i < 3; i++)                                                                                          // upper teeth: white triangles pointing down
+        {
+            float z = 0.46f + i * 0.1f, x = 0.085f - i * 0.012f;
+            Part(rig.head, "ToothUL", prism, white, new Vector3(-x, 0.075f, z), new Vector3(0.05f, i == 0 ? 0.075f : 0.06f, 0.05f), new Vector3(0f, 0f, 180f));
+            Part(rig.head, "ToothUR", prism, white, new Vector3(x, 0.075f, z), new Vector3(0.05f, i == 0 ? 0.075f : 0.06f, 0.05f), new Vector3(0f, 0f, 180f));
+        }
+        Part(rig.head, "FangL", prism, white, new Vector3(-0.07f, 0.08f, 0.7f), new Vector3(0.055f, 0.1f, 0.055f), new Vector3(0f, 0f, 180f));
+        Part(rig.head, "FangR", prism, white, new Vector3(0.07f, 0.08f, 0.7f), new Vector3(0.055f, 0.1f, 0.055f), new Vector3(0f, 0f, 180f));
+        for (int i = 0; i < 3; i++)                                                                                          // lower teeth: smaller, pointing up
+        {
+            float z = 0.1f + i * 0.12f;
+            Part(jaw, "ToothLL", prism, white, new Vector3(-0.07f, 0.03f, z + 0.12f), new Vector3(0.04f, 0.05f, 0.04f));
+            Part(jaw, "ToothLR", prism, white, new Vector3(0.07f, 0.03f, z + 0.12f), new Vector3(0.04f, 0.05f, 0.04f));
+        }
+        Part(rig.head, "EyeL", cube, black, new Vector3(-0.15f, 0.29f, 0.22f), new Vector3(0.07f, 0.055f, 0.05f));
+        Part(rig.head, "EyeR", cube, black, new Vector3(0.15f, 0.29f, 0.22f), new Vector3(0.07f, 0.055f, 0.05f));
+        // angry brows: the inner end of each is lower than the outer end
+        Part(rig.head, "BrowL", cube, black, new Vector3(-0.15f, 0.375f, 0.215f), new Vector3(0.17f, 0.035f, 0.045f), new Vector3(0f, 0f, -24f));
+        Part(rig.head, "BrowR", cube, black, new Vector3(0.15f, 0.375f, 0.215f), new Vector3(0.17f, 0.035f, 0.045f), new Vector3(0f, 0f, 24f));
+        Part(rig.head, "EarL", prism, fur, new Vector3(-0.17f, 0.4f, -0.03f), new Vector3(0.17f, 0.3f, 0.11f), new Vector3(0f, 0f, 14f));
+        Part(rig.head, "EarR", prism, fur, new Vector3(0.17f, 0.4f, -0.03f), new Vector3(0.17f, 0.3f, 0.11f), new Vector3(0f, 0f, -14f));
     }
 }

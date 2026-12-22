@@ -36,7 +36,8 @@ public class ResourceGatherer : NetworkBehaviour
 
     /// <summary>Only Pigs may gather: not the Wolf, not a dead player, not someone still choosing a character.</summary>
     public bool CanGatherNow =>
-        character != null && character.HasChosen && (wolf == null || !wolf.enabled) && (health == null || health.IsAlive);
+        character != null && character.HasChosen && (wolf == null || !wolf.enabled) && (health == null || health.IsAlive) && !IsHiding;
+    private bool IsHiding => TryGetComponent(out FirstPersonController pig) && pig.IsHiding;   // a hiding Pig gathers nothing
 
     public int TargetId => targetId;
     public int GatheringId => gatheringId;
@@ -126,6 +127,9 @@ public class ResourceGatherer : NetworkBehaviour
         var ray = playerCamera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
         // The nearest thing under the crosshair decides: a tree or player in front of a resource blocks it.
         if (!Physics.Raycast(ray, out var hit, f.InteractDistance, ~0, QueryTriggerInteraction.Collide)) return -1;
+        // a bush is not a collider: if it is nearer than what the ray hit, the resource behind it is not offered
+        var bushField = FindAnyObjectByType<BushField>();
+        if (bushField != null && bushField.TryLook(ray, f.InteractDistance, out _, out float bushDistance) && bushDistance < hit.distance) return -1;
         if (!f.TryGetNode(hit.collider, out int id)) return -1;
         return f.Charges(id) > 0 ? id : -1;
     }

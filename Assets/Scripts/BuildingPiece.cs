@@ -69,7 +69,7 @@ public class BuildingPiece : NetworkBehaviour
     /// <summary>Seconds left in the builder's undo window (0 when it is over). Same clock on every peer.</summary>
     public float DestroyWindowRemaining => IsSpawned && NetworkManager != null
         ? Mathf.Max(0f, destroyWindowSeconds - (float)(NetworkManager.ServerTime.Time - placedAt.Value)) : 0f;
-    public bool DestroyWindowOpen => DestroyWindowRemaining > 0f && !Collapsing;
+    public bool DestroyWindowOpen => !Collapsing;   // there is no time limit any more: the demolition hammer works whenever you like
 
     private int pendingItem = -1, pendingLevel;
     private BuildCatalog.PartMaterial pendingMaterial = BuildCatalog.PartMaterial.Wood;
@@ -103,6 +103,16 @@ public class BuildingPiece : NetworkBehaviour
         hitSerial.OnValueChanged += OnHit;
         collapseStart.OnValueChanged += OnCollapseChanged;
 
+        // the builder swings its hammer (everybody sees it, the builder also in its own view); a piece that was already there when we joined does not
+        if (builder.Value != ulong.MaxValue && NetworkManager != null && NetworkManager.ServerTime.Time - placedAt.Value < 2.0)
+            foreach (var pc in FindObjectsByType<PlayerCharacter>())
+            {
+                if (pc.OwnerClientId != builder.Value) continue;
+                if (pc.TryGetComponent(out CharacterAnimator swing)) swing.PlayBuildSwing();
+                if (pc.TryGetComponent(out Hotbar bar)) bar.PlayBuildSwing();
+                break;
+            }
+
         if (catalog == null || item.Value < 0 || item.Value >= catalog.items.Length) return;
         catalog.Build(catalog.items[item.Value], transform, true, null, PieceMaterial);
 
@@ -117,6 +127,8 @@ public class BuildingPiece : NetworkBehaviour
                 BuildCatalog.LocalBounds(data, out Vector3 lc, out Vector3 ls);
                 grass.ClearArea(transform.position + transform.rotation * lc, new Vector3(ls.x * 0.5f, ls.y * 0.5f + 0.5f, ls.z * 0.5f), transform.rotation);
             }
+            var props = FindAnyObjectByType<PropField>();
+            if (props != null) { BuildCatalog.LocalBounds(data, out Vector3 flc, out Vector3 fls); props.ClearFlowers(transform.position + transform.rotation * flc, new Vector3(fls.x * 0.5f, fls.y * 0.5f + 0.5f, fls.z * 0.5f), transform.rotation); }
         }
     }
 

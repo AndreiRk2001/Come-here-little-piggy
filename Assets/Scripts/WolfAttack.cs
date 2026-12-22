@@ -17,7 +17,7 @@ using UnityEngine.InputSystem;
 public class WolfAttack : NetworkBehaviour
 {
     [Header("Damage")]
-    [SerializeField] private int damage = 20;
+    [SerializeField] private int hitDamage = 25;   // a Pig (100 HP) dies from 4 hits
     [Tooltip("Seconds between attacks. Enforced on the server as well as on the client.")]
     [SerializeField] private float cooldown = 1f;
 
@@ -98,6 +98,8 @@ public class WolfAttack : NetworkBehaviour
         base.OnDestroy(); // NetworkBehaviour's own cleanup must still run
     }
 
+    private Hotbar hotbar;
+
     private void Update()
     {
         // Only the owning client of a Wolf that is in play (character chosen, cursor locked / not paused).
@@ -107,6 +109,8 @@ public class WolfAttack : NetworkBehaviour
 
         var mouse = Mouse.current;
         if (mouse == null) return;
+        if (hotbar == null) hotbar = GetComponent<Hotbar>();
+        if (hotbar != null && !hotbar.SlashSelected) return;   // the claws only work with the SLASH slot selected
 
         // wasPressedThisFrame: holding the button does not repeat the attack.
         if (mouse.leftButton.wasPressedThisFrame && Time.time >= nextLocalAttackTime)
@@ -131,10 +135,10 @@ public class WolfAttack : NetworkBehaviour
     public float HitPulse => Time.time < hitMarkUntil ? Mathf.Clamp01((hitMarkUntil - Time.time) / Mathf.Max(0.01f, hitMarkSeconds)) : 0f;
 
     [Rpc(SendTo.Owner)]
-    private void HitConfirmRpc()
+    private void HitConfirmRpc(bool slow)
     {
         hitMarkUntil = Time.time + hitMarkSeconds;
-        if (wolf != null) { wolf.FreezeLook(hitStopSeconds); wolf.Shake(shakeMagnitude, shakeSeconds); }
+        if (wolf != null) { wolf.FreezeLook(hitStopSeconds); wolf.Shake(shakeMagnitude, shakeSeconds); if (slow) wolf.SlowDown(); }   // a landed hit on a Pig slows the Wolf for a moment, so the Pig can run
     }
 
     // ------------------------------------------------------------------ server
@@ -176,7 +180,7 @@ public class WolfAttack : NetworkBehaviour
         // All three boxes are tested in this one call, and share ONE "already hit" set: a player touched by
         // two or three of the boxes is still damaged exactly once for this attack.
         var alreadyHit = new HashSet<Health>();
-        bool hitSomething = false;
+        bool hitSomething = false, hitPlayer = false;
 
         // One place decides whether a player can be hit and applies the damage, so the claw boxes and the close zone share
         // the same rules and the same "already hit" set.
@@ -187,7 +191,8 @@ public class WolfAttack : NetworkBehaviour
             if (target.TryGetComponent(out PlayerCharacter targetCharacter) && !targetCharacter.HasChosen) return false;   // not in the game yet
             if (!Reachable(col, origin, target.gameObject)) return false;       // too far, or behind a tree / wall
             alreadyHit.Add(target);
-            int dealt = target.TakeDamage(damage, DeathCause.Wolf);
+            int dealt = target.TakeDamage(PerkedDamage(), DeathCause.Wolf);
+            if (dealt > 0) hitPlayer = true;
             // The Wolf ate a Pig: that (and only that) restores one Hunger segment.
             if (dealt > 0 && !target.IsAlive && TryGetComponent(out Hunger ownHunger)) ownHunger.ServerFeedWolf();
             return dealt > 0;
@@ -229,15 +234,33 @@ public class WolfAttack : NetworkBehaviour
             if (TryDamagePlayer(target, col)) hitSomething = true;
         }
 
+        // SQUIRRELS: caught only by a slash (never just by walking into them): any squirrel inside one of the three claw boxes
+        var squirrelManager = FindAnyObjectByType<SquirrelManager>();
+        if (squirrelManager != null)
+        {
+            foreach (var squirrel in FindObjectsByType<Squirrel>())
+            {
+                if (squirrel == null || !squirrel.IsSpawned) continue;
+                Vector3 sp = squirrel.transform.position + Vector3.up * 0.2f;
+                if (Vector3.Distance(sp, origin) > maxAttackRange) continue;
+                for (int i = 0; i < 3; i++)
+                {
+                    GetPiece(i, center, rotation, out Vector3 pp, out Quaternion pr);
+                    Vector3 local = Quaternion.Inverse(pr) * (sp - pp); Vector3 half = HitboxSize * 0.5f + Vector3.one * 0.25f;
+                    if (Mathf.Abs(local.x) <= half.x && Mathf.Abs(local.y) <= half.y && Mathf.Abs(local.z) <= half.z) { squirrelManager.ServerEaten(squirrel); break; }
+                }
+            }
+        }
+
         if (closestPiece != null)
         {
             var squirrels = FindAnyObjectByType<SquirrelManager>();   // the squirrel buff adds damage against buildings only
-            int pieceDamage = squirrels != null ? Mathf.RoundToInt(damage * squirrels.BuildingDamageMultiplier) : damage;
+            int pieceDamage = squirrels != null ? Mathf.RoundToInt(PerkedDamage() * squirrels.BuildingDamageMultiplier) : PerkedDamage();
             if (closestPiece.ServerDamage(pieceDamage) > 0) hitSomething = true;
         }   // the same damage as against a Pig
 
         ShowSlashRpc(center, rotation, onSurface);   // every player EXCEPT the owner (who already saw it instantly)
-        if (hitSomething) HitConfirmRpc();           // only the Wolf's owner sees the hit feedback
+        if (hitSomething) HitConfirmRpc(hitPlayer);         // only the Wolf's owner sees the hit feedback
     }
 
     private static bool IsFinite(Vector3 v) => !(float.IsNaN(v.x) || float.IsNaN(v.y) || float.IsNaN(v.z) || float.IsInfinity(v.x) || float.IsInfinity(v.y) || float.IsInfinity(v.z));
@@ -246,7 +269,14 @@ public class WolfAttack : NetworkBehaviour
     // The debug view draws the boxes with the SAME functions the real attack uses (GetSlashBox / GetPiece / pieceSize);
     // nothing here is a copy of the hitbox geometry.
 
-    public int Damage => damage;
+    public int Damage => hitDamage;
+
+    /// <summary>The hit damage with the Wolf's picked perks applied (server).</summary>
+    private int PerkedDamage()
+    {
+        var squirrels = FindAnyObjectByType<SquirrelManager>();
+        return Mathf.RoundToInt(hitDamage * (squirrels != null ? squirrels.PerkDamageMultiplier : 1f));
+    }
     public float Cooldown => cooldown;
     // The three boxes are scaled (width, length and the spacing between them) by hitboxScale so the area that hits matches
     // the claw picture; the depth towards the target is not scaled.

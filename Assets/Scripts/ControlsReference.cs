@@ -53,7 +53,8 @@ public static class ControlsReference
         if (wolf)
         {
             var combat = new Section("WOLF");
-            combat.entries.Add(new Entry("Left mouse", "Claw attack, where you look (up, down, ahead)"));
+            combat.entries.Add(new Entry("1 / 2 / mouse wheel", "Choose the slot: 1 = SLASH, 2 = BLOW (not made yet)"));
+            combat.entries.Add(new Entry("Left mouse", "Claw attack, where you look (with SLASH selected)"));
             combat.entries.Add(new Entry("F3", "Show / hide the claw hitboxes (testing)"));
             sections.Add(combat);
         }
@@ -63,8 +64,9 @@ public static class ControlsReference
             interact.entries.Add(new Entry("E (hold)", "Gather a resource / eat a fallen apple"));
             if (player.TryGetComponent(out PlayerInteractor interactor))
             {
-                interact.entries.Add(new Entry("R (hold)", "Repair your damaged piece (half its cost)"));
-                interact.entries.Add(new Entry(KeyName(interactor.DestroyKey) + " (hold)", "Destroy your piece (within 10 s of placing)"));
+                interact.entries.Add(new Entry("1 / 2 / 3 / mouse wheel", "Choose the slot: 1 = BUILD, 2 = DEMOLISH, 3 = STONES (not made yet)"));
+                interact.entries.Add(new Entry("R (hold, slot 1)", "Repair your damaged piece (half its cost)"));
+                interact.entries.Add(new Entry("Left mouse (hold, slot 2)", "Demolish your own piece or scenery, no refund"));
             }
             sections.Add(interact);
 
