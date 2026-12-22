@@ -282,6 +282,60 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &213165664
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 213165666}
+  - component: {fileID: 213165665}
+  m_Layer: 0
+  m_Name: Bushes
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &213165665
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 213165664}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a6aa7bf27fff87842bde718cbd6a3d31, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::BushField
+  forest: {fileID: 1967714766}
+  baseMaterial: {fileID: 2100000, guid: 2b925cd03ec46be438f2b2f881ee1a88, type: 2}
+  leafColour: {r: 0.16, g: 0.62, b: 0.25, a: 1}
+  seed: 4242
+  count: 16
+  minDistanceFromCentre: 9
+  intoForest: 6
+  minSpacing: 7
+  hideRadius: 1.3
+  veilOpacity: 0.4
+--- !u!4 &213165666
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 213165664}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &275718900
 GameObject:
   m_ObjectHideFlags: 0
@@ -1365,3 +1419,4 @@ SceneRoots:
   - {fileID: 1878964730}
   - {fileID: 1039793620}
   - {fileID: 292401008}
+  - {fileID: 213165666}

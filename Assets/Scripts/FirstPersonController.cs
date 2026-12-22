@@ -24,6 +24,8 @@ public class FirstPersonController : NetworkBehaviour
     [SerializeField] private float walkSpeed = 5f;
     [SerializeField] private float jumpHeight = 1.2f;
     [SerializeField] private float gravity = -20f;
+    [Tooltip("Gravity is this many times stronger while falling than while rising. Makes the jump snappy instead of floaty (1 = off).")]
+    [SerializeField] private float fallGravityMultiplier = 2.2f;
 
     [Header("Sprint")]
     [Tooltip("Speed multiplier while Shift is held (1.25 = +25%).")]
@@ -55,6 +57,11 @@ public class FirstPersonController : NetworkBehaviour
     // Owner writes, everyone reads, so remote players visibly crouch too.
     private readonly NetworkVariable<bool> netCrouching = new NetworkVariable<bool>(
         false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
+    // Look pitch in whole degrees (owner writes), so the head of remote players looks up and down with their camera.
+    private readonly NetworkVariable<sbyte> netPitch = new NetworkVariable<sbyte>(
+        0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
+    /// <summary>Look pitch in degrees on every peer: positive = looking down.</summary>
+    public float SyncedPitch => IsOwner ? pitch : netPitch.Value;
 
     private CharacterController controller;
     private PlayerCharacter character;
@@ -70,6 +77,7 @@ public class FirstPersonController : NetworkBehaviour
     private float standEyeY;
     private float baseFov;
     private float crouchAmount; // 0 = standing, 1 = fully crouched (smoothed)
+    public float CrouchAmount => crouchAmount;
 
     // A dead player cannot move, jump, sprint or crouch (the death screen takes over).
     private MatchState match;
@@ -196,8 +204,17 @@ public class FirstPersonController : NetworkBehaviour
         transform.Rotate(Vector3.up, delta.x);
 
         pitch = Mathf.Clamp(pitch - delta.y, -maxLookAngle, maxLookAngle);
+        sbyte quantised = (sbyte)Mathf.RoundToInt(pitch);
+        if (IsSpawned && netPitch.Value != quantised) netPitch.Value = quantised;
         if (cameraRoot != null)
             cameraRoot.localRotation = Quaternion.Euler(pitch, 0f, 0f);
+    }
+
+    private BushField bushes;
+    private bool InBush()
+    {
+        if (bushes == null) bushes = FindAnyObjectByType<BushField>();
+        return bushes != null && bushes.IsInside(transform.position);
     }
 
     private void HandleMovement()
@@ -218,6 +235,7 @@ public class FirstPersonController : NetworkBehaviour
             sprintHeld = keyboard.leftShiftKey.isPressed || keyboard.rightShiftKey.isPressed;
             crouchHeld = keyboard.leftCtrlKey.isPressed || keyboard.cKey.isPressed;
         }
+        if (InBush()) crouchHeld = true;   // inside a bush a Pig cannot stand up: it hides crouched
         input = Vector2.ClampMagnitude(input, 1f);
 
         // Crouch (hold). Sync to other players only when it changes.
@@ -245,7 +263,7 @@ public class FirstPersonController : NetworkBehaviour
         if (grounded && jumpPressed)
             verticalVelocity = Mathf.Sqrt(jumpHeight * -2f * gravity);
 
-        verticalVelocity += gravity * Time.deltaTime;
+        verticalVelocity += gravity * (verticalVelocity < 0f ? fallGravityMultiplier : 1f) * Time.deltaTime;
 
         Vector3 horizontal = (transform.right * input.x + transform.forward * input.y) * speed;
         Vector3 velocity = horizontal + Vector3.up * verticalVelocity;
@@ -281,8 +299,10 @@ public class FirstPersonController : NetworkBehaviour
 
         if (bodyVisual != null)
         {
-            bodyVisual.localScale = new Vector3(1f, factor, 1f);
-            bodyVisual.localPosition = new Vector3(0f, standCenterY - drop, 0f);
+            // With the two-legged model the body is never squashed: it stays full size and bends its knees (CharacterAnimator).
+            bool modelBuilt = TryGetComponent(out CharacterModel model) && model.Active;
+            bodyVisual.localScale = modelBuilt ? Vector3.one : new Vector3(1f, factor, 1f);
+            bodyVisual.localPosition = new Vector3(0f, modelBuilt ? standCenterY : standCenterY - drop, 0f);
         }
     }
 }

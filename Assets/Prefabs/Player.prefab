@@ -311,7 +311,7 @@ MonoBehaviour:
   bodyVisual: {fileID: 55665775186764334}
   walkSpeed: 5
   jumpHeight: 1.2
-  gravity: -20
+  gravity: -26
   sprintMultiplier: 1.25
   sprintFovBoost: 12
   fovChangeSpeed: 8
@@ -447,7 +447,7 @@ MonoBehaviour:
   widthScale: 0.9775
   walkSpeed: 5
   jumpHeight: 1.2
-  gravity: -20
+  gravity: -26
   sprintMultiplier: 1.25
   sprintFovBoost: 12
   fovChangeSpeed: 8

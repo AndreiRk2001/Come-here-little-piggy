@@ -360,8 +360,12 @@ public class WolfAttack : NetworkBehaviour
     [Rpc(SendTo.NotOwner)]
     private void ShowSlashRpc(Vector3 center, Quaternion rotation, bool onSurface) => ShowSlash(center, rotation, onSurface);
 
+    /// <summary>Raised on every peer when this Wolf swings its claws (used to play the body animation).</summary>
+    public event System.Action Slashed;
+
     private void ShowSlash(Vector3 center, Quaternion rotation, bool onSurface)
     {
+        Slashed?.Invoke();
         // Remember where this attack's boxes were (for the F3 debug view); same values on every peer.
         lastAttackCenter = center; lastAttackRotation = rotation; LastAttackTime = Time.time;
 

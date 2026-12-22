@@ -66,6 +66,14 @@ public class PlayerCharacter : NetworkBehaviour
         if (chosen && options[selected.Value].material != null)
             bodyRenderer.sharedMaterial = options[selected.Value].material;
 
+        // The visible body: a two-legged Pig or Wolf built from simple shapes (CharacterModel) replaces the capsule.
+        bool modelWolf = chosen && options[selected.Value].usesWolfController;
+        var model = GetComponent<CharacterModel>();
+        if (model == null) model = gameObject.AddComponent<CharacterModel>();
+        var mat = chosen ? options[selected.Value].material : null;
+        model.Show(bodyRenderer.transform, chosen, modelWolf, mat, mat != null ? mat.color : Color.white, IsOwner);
+        if (model.Active) bodyRenderer.enabled = false;
+
         // Exactly one controller runs per player. This happens on every copy (owner and remote), so remote
         // players are sized/crouched by the same controller as on their own screen.
         bool wolf = chosen && options[selected.Value].usesWolfController;
