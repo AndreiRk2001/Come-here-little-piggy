@@ -91,7 +91,12 @@ public class WolfController : NetworkBehaviour
     /// <summary>0..1: how full the super-sprint bar is (owner).</summary>
     public float SuperBar => superBar;
     /// <summary>Owner: slows the Wolf for a moment (after it hit a Pig).</summary>
-    public void SlowDown() { if (IsOwner) slowUntil = Time.time + hitSlowSeconds; }
+    private float slowFactorNow = 0.5f;
+    public void SlowDown() { if (IsOwner) { slowUntil = Time.time + hitSlowSeconds; slowFactorNow = hitSlowFactor; } }
+    /// <summary>Server: slows the Wolf (a stone hit it): speed multiplier "factor" for "seconds".</summary>
+    public void ServerSlow(float seconds, float factor) { if (IsServer) SlowRpc(seconds, factor); }
+    [Rpc(SendTo.Owner)]
+    private void SlowRpc(float seconds, float factor) { slowUntil = Time.time + seconds; slowFactorNow = factor; }
     private SquirrelManager squirrels;
     private SquirrelManager Squirrels { get { if (squirrels == null) squirrels = FindAnyObjectByType<SquirrelManager>(); return squirrels; } }
     private readonly NetworkVariable<sbyte> netPitch = new NetworkVariable<sbyte>(
@@ -217,6 +222,7 @@ public class WolfController : NetworkBehaviour
         if (mouse == null) return;
 
         if (Time.time < lookFrozenUntil) return;   // hit-stop: the view holds still for a few hundredths of a second
+        if (Squirrels != null && Squirrels.LocalOfferOpen) return;   // choosing a perk: the view holds still too
 
         Vector2 delta = mouse.delta.ReadValue() * mouseSensitivity;
 
@@ -285,7 +291,7 @@ public class WolfController : NetworkBehaviour
         else if (crouching) speed *= crouchSpeedMultiplier;
         else if (sprinting) speed *= sprintMultiplier * (perks != null ? perks.PerkSprintMultiplier : 1f);
         if (perks != null) speed *= perks.PerkSpeedMultiplier;
-        if (slowed) speed *= hitSlowFactor;
+        if (slowed) speed *= slowFactorNow;
 
         // FOV widens while sprinting.
         if (playerCamera != null)

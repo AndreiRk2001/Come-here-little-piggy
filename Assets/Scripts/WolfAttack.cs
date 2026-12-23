@@ -66,6 +66,24 @@ public class WolfAttack : NetworkBehaviour
     [SerializeField] private float shakeMagnitude = 0.05f;
     [SerializeField] private float shakeSeconds = 0.12f;
 
+    [Header("Blow (slot 2): hold the left mouse button to fill the breath, release to blow")]
+    [Tooltip("Seconds of holding that give the full breath.")]
+    [SerializeField] private float blowChargeSeconds = 1.4f;
+    [Tooltip("Shorter than this and nothing happens.")]
+    [SerializeField] private float blowMinChargeSeconds = 0.35f;
+    [SerializeField] private float blowCooldown = 6f;
+    [Tooltip("How far a full breath reaches, metres (a short one reaches about half).")]
+    [SerializeField] private float blowRange = 9f;
+    [SerializeField] private float blowHalfAngle = 28f;
+    [Tooltip("Horizontal speed a full breath gives a Pig that stands in the cone (it slows down again by itself). No damage, no ragdoll.")]
+    [SerializeField] private float blowPushSpeed = 14f;
+    [Tooltip("Damage of a full breath to a building piece. Hay takes all of it, wood 40%, stone nothing.")]
+    [SerializeField] private float blowBuildingDamage = 20f;
+    [SerializeField] private float blowWoodShare = 0.4f;
+    [SerializeField] private float blowStoneShare = 0f;
+    [SerializeField] private Color blowConeColour = new Color(0.9f, 0.95f, 1f, 0.16f);
+    [SerializeField] private float blowConeSeconds = 0.6f;
+
     [Header("Reach")]
     [Tooltip("Nothing farther than this from the Wolf's chest can be hit by the claws, whatever the boxes touch.")]
     [SerializeField] private float maxAttackRange = 3.2f;
@@ -110,6 +128,10 @@ public class WolfAttack : NetworkBehaviour
         var mouse = Mouse.current;
         if (mouse == null) return;
         if (hotbar == null) hotbar = GetComponent<Hotbar>();
+        var offers = FindAnyObjectByType<SquirrelManager>();
+        if (offers != null && offers.LocalOfferOpen) { blowCharging = false; return; }   // choosing a perk card
+        if (hotbar != null && hotbar.BlowSelected) { HandleBlowInput(mouse); return; }
+        blowCharging = false;
         if (hotbar != null && !hotbar.SlashSelected) return;   // the claws only work with the SLASH slot selected
 
         // wasPressedThisFrame: holding the button does not repeat the attack.
@@ -270,6 +292,97 @@ public class WolfAttack : NetworkBehaviour
     // nothing here is a copy of the hitbox geometry.
 
     public int Damage => hitDamage;
+
+    // ------------------------------------------------------------------ the blow (slot 2)
+
+    private bool blowCharging;
+    private float blowChargeTime, nextLocalBlow, lastServerBlow = -99f;
+    /// <summary>Seconds until the next blow can be made (owner).</summary>
+    public float BlowCooldownLeft => Mathf.Max(0f, nextLocalBlow - Time.time);
+
+    private void HandleBlowInput(Mouse mouse)
+    {
+        if (Time.time < nextLocalBlow) { blowCharging = false; return; }
+        if (mouse.leftButton.wasPressedThisFrame) { blowCharging = true; blowChargeTime = 0f; }
+        if (!blowCharging) return;
+        blowChargeTime += Time.deltaTime;
+        if (mouse.leftButton.isPressed && blowChargeTime < blowChargeSeconds) return;   // still filling
+        blowCharging = false;                                                           // released (or full): blow
+        if (blowChargeTime < blowMinChargeSeconds) return;
+        nextLocalBlow = Time.time + blowCooldown;
+        BlowRpc(wolf.EyePosition, wolf.LookDirection, Mathf.Clamp01(blowChargeTime / blowChargeSeconds));
+    }
+
+    private Vector3 MouthFrom(Vector3 eye, Vector3 direction) => eye + direction * 0.3f + Vector3.down * 0.3f;
+
+    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+    private void BlowRpc(Vector3 eye, Vector3 direction, float charge)
+    {
+        if (!wolf.enabled || (character != null && !character.HasChosen)) return;
+        if (Time.time - lastServerBlow < blowCooldown - 0.3f) return;
+        if (!IsFinite(direction) || !IsFinite(eye) || direction.sqrMagnitude < 0.25f) return;
+        lastServerBlow = Time.time;
+        direction.Normalize(); charge = Mathf.Clamp01(charge);
+        if ((eye - AttackOrigin()).magnitude > maxOriginError) eye = AttackOrigin();
+        Vector3 mouth = MouthFrom(eye, direction);
+        float range = Mathf.Lerp(blowRange * 0.5f, blowRange, charge);
+        Physics.SyncTransforms();
+
+        // PIGS in the cone (and not behind something solid): pushed away, nothing else
+        foreach (var client in NetworkManager.ConnectedClientsList)
+        {
+            var p = client.PlayerObject;
+            if (p == null || p == NetworkObject || !p.TryGetComponent(out FirstPersonController pig) || !pig.enabled) continue;
+            if (p.TryGetComponent(out Health h) && !h.IsAlive) continue;
+            if (p.TryGetComponent(out PlayerCharacter pc) && !pc.HasChosen) continue;
+            Vector3 chest = p.transform.position + Vector3.up * 1.2f;
+            Vector3 to = chest - mouth; float distance = to.magnitude;
+            if (distance > range || distance < 0.05f || Vector3.Angle(direction, to) > blowHalfAngle) continue;
+            if (Physics.Raycast(mouth, to / distance, out RaycastHit block, distance, ~0, QueryTriggerInteraction.Ignore) && block.collider.GetComponentInParent<FirstPersonController>() != pig) continue;
+            Vector3 away = new Vector3(to.x, 0f, to.z); if (away.sqrMagnitude < 0.01f) away = new Vector3(direction.x, 0f, direction.z);
+            float strength = Mathf.Lerp(0.5f, 1f, charge) * Mathf.Lerp(1f, 0.55f, distance / range);
+            pig.ServerPush(away.normalized * blowPushSpeed * strength);
+        }
+
+        // BUILDINGS: a grid of rays through the cone; the first piece each ray meets is hurt once (hay a lot, wood a little, stone not at all)
+        var hit = new HashSet<BuildingPiece>();
+        var basis = Quaternion.LookRotation(direction);
+        for (int yi = -2; yi <= 2; yi++)
+            for (int pi = -2; pi <= 2; pi++)
+            {
+                Vector3 ray = basis * Quaternion.Euler(pi * blowHalfAngle * 0.45f, yi * blowHalfAngle * 0.45f, 0f) * Vector3.forward;
+                if (!Physics.Raycast(mouth, ray, out RaycastHit h2, range, ~0, QueryTriggerInteraction.Ignore)) continue;
+                var piece = h2.collider.GetComponentInParent<BuildingPiece>();
+                if (piece != null) hit.Add(piece);
+            }
+        foreach (var piece in hit)
+        {
+            float share = piece.PieceMaterial == BuildCatalog.PartMaterial.Hay ? 1f : piece.PieceMaterial == BuildCatalog.PartMaterial.Wood ? blowWoodShare : blowStoneShare;
+            int amount = Mathf.RoundToInt(blowBuildingDamage * Mathf.Lerp(0.5f, 1f, charge) * share);
+            if (amount > 0) piece.ServerDamage(amount);
+        }
+        ShowBlowRpc(mouth, direction, range);
+    }
+
+    [Rpc(SendTo.Everyone)]
+    private void ShowBlowRpc(Vector3 mouth, Vector3 direction, float range)
+    {
+        BlowCone.Spawn(mouth, direction, range, blowHalfAngle, blowConeSeconds, blowConeColour);
+    }
+
+    private void OnGUI()
+    {
+        if (!blowCharging || !IsSpawned || !IsOwner) return;
+        float scale = Mathf.Clamp(Screen.height / 1080f, 1f, 2f);
+        GUI.depth = -12;
+        float w = 260f * scale, h = 12f * scale;
+        var rect = new Rect((Screen.width - w) * 0.5f, Screen.height - 150f * scale, w, h);
+        float fill = Mathf.Clamp01(blowChargeTime / blowChargeSeconds);
+        GUI.color = new Color(0f, 0f, 0f, 0.6f); GUI.DrawTexture(new Rect(rect.x - 2f, rect.y - 2f, rect.width + 4f, rect.height + 4f), Texture2D.whiteTexture);
+        GUI.color = blowChargeTime < blowMinChargeSeconds ? new Color(0.6f, 0.6f, 0.65f) : new Color(0.75f, 0.9f, 1f);
+        GUI.DrawTexture(new Rect(rect.x, rect.y, rect.width * fill, rect.height), Texture2D.whiteTexture);
+        GUI.color = Color.white;
+    }
 
     /// <summary>The hit damage with the Wolf's picked perks applied (server).</summary>
     private int PerkedDamage()

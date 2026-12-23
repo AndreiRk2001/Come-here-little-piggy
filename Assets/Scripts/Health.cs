@@ -3,7 +3,7 @@ using Unity.Netcode;
 using UnityEngine;
 
 /// <summary>Why a player died. Server-written with the death and replicated, so every peer shows the right message.</summary>
-public enum DeathCause : byte { None = 0, Wolf = 1, Hunger = 2 }
+public enum DeathCause : byte { None = 0, Wolf = 1, Hunger = 2, Stones = 3 }
 
 /// <summary>
 /// Network-synchronised hit points for a player. The server is the only writer (damage can only be

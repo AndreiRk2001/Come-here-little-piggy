@@ -65,6 +65,29 @@ public class FirstPersonController : NetworkBehaviour
 
     private CharacterController controller;
     private PlayerCharacter character;
+    [Header("Stones (slot 3)")]
+    [SerializeField] private int stoneCost = 3;
+    [Tooltip("Seconds between two throws of the same Pig.")]
+    [SerializeField] private float throwCooldown = 5f;
+    [Tooltip("Start speed of a thrown stone, m/s. With the gravity below a far target needs an aim above it.")]
+    [SerializeField] private float throwSpeed = 22f;
+    [SerializeField] private float stoneGravity = 14f;
+    [SerializeField] private int stoneDamage = 5;
+    [Tooltip("The Wolf is slowed to this share of its speed (0.6 = -40%) for slowSeconds.")]
+    [SerializeField] private float stoneSlowFactor = 0.6f;
+    [SerializeField] private float stoneSlowSeconds = 1f;
+    [Header("Zoom (hold the right mouse button with the stones)")]
+    [SerializeField, Range(0.3f, 1f)] private float zoomFovFactor = 0.6f;
+    [SerializeField, Range(0.2f, 1f)] private float zoomLookFactor = 0.6f;
+    [Header("Being pushed (the Wolf's blow)")]
+    [SerializeField] private float pushDeceleration = 14f;
+
+    /// <summary>Owner: the right mouse button zoom is held (set by the Hotbar).</summary>
+    public bool ZoomHeld { get; set; }
+    public int StoneCost => stoneCost;
+    public float ThrowCooldown => throwCooldown;
+    private Vector3 pushVelocity;
+    private float lastThrowServer = -99f;
     private GameObject lobbyCamera;
     private bool isLocalPlayer;
     private bool cursorLockedOnce;
@@ -203,7 +226,7 @@ public class FirstPersonController : NetworkBehaviour
         var mouse = Mouse.current;
         if (mouse == null) return;
 
-        Vector2 delta = mouse.delta.ReadValue() * mouseSensitivity;
+        Vector2 delta = mouse.delta.ReadValue() * mouseSensitivity * (ZoomHeld ? zoomLookFactor : 1f);
 
         transform.Rotate(Vector3.up, delta.x);
 
@@ -227,6 +250,40 @@ public class FirstPersonController : NetworkBehaviour
     private bool moveReleased; private float leaveSentAt = -10f;
 
     public bool IsHiding => IsSpawned && hiddenBush.Value >= 0;
+
+    // ---- throwing stones (slot 3): the owner asks, the server checks the cost, the cooldown and the aim, then every peer shows the same flight
+    public void RequestThrow(Vector3 origin, Vector3 direction) { if (IsOwner) ThrowRpc(origin, direction); }
+
+    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+    private void ThrowRpc(Vector3 origin, Vector3 direction)
+    {
+        if (!enabled || (character != null && !character.HasChosen) || (health != null && !health.IsAlive) || IsHiding) return;
+        if (netHeldSlot.Value != 2) return;                                  // the stones must be in the hand
+        if (Time.time - lastThrowServer < throwCooldown - 0.25f) return;     // a little tolerance for network jitter
+        if (float.IsNaN(direction.x) || float.IsNaN(origin.x) || direction.sqrMagnitude < 0.25f) return;
+        direction.Normalize();
+        Vector3 chest = transform.position + Vector3.up * 1.4f;
+        if ((origin - chest).magnitude > 3f) origin = chest + direction * 0.6f;   // implausible: start from where the server sees the Pig
+        if (!TryGetComponent(out Inventory inventory) || !inventory.ServerTrySpend(0, stoneCost, 0)) return;   // 3 stones, all gone even if it misses
+        lastThrowServer = Time.time;
+        StoneThrownRpc(origin, direction * throwSpeed);
+    }
+
+    [Rpc(SendTo.Everyone)]
+    private void StoneThrownRpc(Vector3 origin, Vector3 velocity)
+    {
+        StoneProjectile.Launch(origin, velocity, stoneGravity, IsServer, OwnerClientId, stoneDamage, stoneSlowSeconds, stoneSlowFactor);
+    }
+
+    /// <summary>Server: pushes this Pig sideways/away (a horizontal velocity that fades out). No damage, no ragdoll.</summary>
+    public void ServerPush(Vector3 velocity) { if (IsServer) PushRpc(velocity); }
+
+    [Rpc(SendTo.Owner)]
+    private void PushRpc(Vector3 velocity)
+    {
+        velocity.y = 0f;
+        pushVelocity = Vector3.ClampMagnitude(pushVelocity + velocity, 18f);
+    }
     public int HiddenBush => hiddenBush.Value;
     public BushField Bushes { get { if (bushes == null) bushes = FindAnyObjectByType<BushField>(); return bushes; } }
 
@@ -304,7 +361,7 @@ public class FirstPersonController : NetworkBehaviour
         // FOV widens while sprinting.
         if (playerCamera != null)
         {
-            float targetFov = baseFov + (sprinting ? sprintFovBoost : 0f);
+            float targetFov = (baseFov + (sprinting ? sprintFovBoost : 0f)) * (ZoomHeld ? zoomFovFactor : 1f);
             playerCamera.fieldOfView = Mathf.Lerp(playerCamera.fieldOfView, targetFov, fovChangeSpeed * Time.deltaTime);
         }
 
@@ -318,6 +375,8 @@ public class FirstPersonController : NetworkBehaviour
         verticalVelocity += gravity * (verticalVelocity < 0f ? fallGravityMultiplier : 1f) * Time.deltaTime;
 
         Vector3 horizontal = (transform.right * input.x + transform.forward * input.y) * speed;
+        horizontal += pushVelocity;   // the Wolf's blow carries a Pig for a moment (no ragdoll, no damage)
+        pushVelocity = Vector3.MoveTowards(pushVelocity, Vector3.zero, pushDeceleration * Time.deltaTime);
         Vector3 velocity = horizontal + Vector3.up * verticalVelocity;
         controller.Move(velocity * Time.deltaTime);
     }

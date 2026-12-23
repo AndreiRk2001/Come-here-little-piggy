@@ -18,12 +18,12 @@ public class Hotbar : MonoBehaviour
     {
         new Slot { label = "BUILD", ready = true },
         new Slot { label = "DEMOLISH", ready = true },
-        new Slot { label = "STONES", ready = false },
+        new Slot { label = "STONES", ready = true },
     };
     private readonly Slot[] WolfSlots =
     {
         new Slot { label = "SLASH", ready = true },
-        new Slot { label = "BLOW", ready = false },
+        new Slot { label = "BLOW", ready = true },
     };
 
     private bool wolf;
@@ -47,6 +47,8 @@ public class Hotbar : MonoBehaviour
     public bool BuildSelected => !wolf && Selected == 0;
     public bool DemolishSelected => !wolf && Selected == 1;
     public bool SlashSelected => wolf && Selected == 0;
+    public bool StonesSelected => !wolf && Selected == 2;
+    public bool BlowSelected => wolf && Selected == 1;
 
     private Slot[] Slots => wolf ? WolfSlots : PigSlots;
 
@@ -95,6 +97,7 @@ public class Hotbar : MonoBehaviour
             if (kb.digit3Key.wasPressedThisFrame) Press(2);
             if (kb.digit4Key.wasPressedThisFrame) Press(3);
         }
+        HandleStones(menuOpen);
         if (menuOpen) return;
         var mouse = Mouse.current;
         if (mouse != null)
@@ -106,6 +109,47 @@ public class Hotbar : MonoBehaviour
                 Selected = ((Selected + (wheel < 0f ? 1 : -1)) % n + n) % n;   // wheel down = next, wheel up = previous, around the ends
             }
         }
+    }
+
+    private float nextThrowAt;
+    private FirstPersonController pigController;
+    private Inventory inventory;
+
+    /// <summary>Slot 3 (pig): left click throws a stone, holding the right button zooms in a little to aim.</summary>
+    private void HandleStones(bool menuOpen)
+    {
+        if (wolf) return;
+        if (pigController == null) pigController = GetComponent<FirstPersonController>();
+        if (pigController == null) return;
+        bool locked = Cursor.lockState == CursorLockMode.Locked && !menuOpen;
+        var mouse = Mouse.current;
+        pigController.ZoomHeld = StonesSelected && locked && mouse != null && mouse.rightButton.isPressed;
+        if (!StonesSelected || !locked || mouse == null || pigController.IsHiding) return;
+        if (inventory == null) inventory = GetComponent<Inventory>();
+        if (viewCamera == null) viewCamera = GetComponentInChildren<Camera>(true);
+        if (mouse.leftButton.wasPressedThisFrame && Time.time >= nextThrowAt && viewCamera != null && inventory != null && inventory.CanAfford(0, pigController.StoneCost, 0))
+        {
+            nextThrowAt = Time.time + pigController.ThrowCooldown;
+            var t = viewCamera.transform;
+            pigController.RequestThrow(t.position + t.forward * 0.6f - t.up * 0.12f, t.forward);
+        }
+    }
+
+    /// <summary>The little note under a slot: cooldown, cost, or what is missing.</summary>
+    private string SlotNote(int index)
+    {
+        if (!wolf && index == 2 && pigController != null)
+        {
+            if (Time.time < nextThrowAt) return (nextThrowAt - Time.time).ToString("0.0") + " s";
+            return inventory != null && inventory.CanAfford(0, pigController.StoneCost, 0) ? "-" + pigController.StoneCost + " stones per throw" : "need " + pigController.StoneCost + " stones";
+        }
+        if (wolf && index == 1)
+        {
+            var attack = GetComponent<WolfAttack>();
+            if (attack != null && attack.BlowCooldownLeft > 0.05f) return attack.BlowCooldownLeft.ToString("0.0") + " s";
+            return "hold left mouse";
+        }
+        return null;
     }
 
     // ---------------------------------------------------------------- the tool in your own view (the body is invisible to its owner)
@@ -229,6 +273,11 @@ public class Hotbar : MonoBehaviour
             {
                 noteStyle.normal.textColor = new Color(0.65f, 0.65f, 0.65f);
                 GUI.Label(new Rect(r.x, r.y, r.width, r.height - 3f * scale), "not ready yet", noteStyle);
+            }
+            else
+            {
+                string note = SlotNote(i);
+                if (!string.IsNullOrEmpty(note)) { noteStyle.normal.textColor = new Color(0.7f, 0.78f, 0.85f); GUI.Label(new Rect(r.x, r.y, r.width, r.height - 3f * scale), note, noteStyle); }
             }
         }
         GUI.color = prev;

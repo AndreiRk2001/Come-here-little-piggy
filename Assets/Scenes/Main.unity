@@ -37218,6 +37218,7 @@ MonoBehaviour:
   maxStacks: 3
   vanishBeforeNightSeconds: 10
   offerTimeoutSeconds: 20
+  offerInputDelaySeconds: 1.3
 --- !u!114 &1878964735
 MonoBehaviour:
   m_ObjectHideFlags: 0

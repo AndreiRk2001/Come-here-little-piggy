@@ -58,6 +58,10 @@ public class SquirrelManager : NetworkBehaviour
     private bool offerOpen;
     private float offerCloseAt;
     private readonly int[] shown = new int[3];
+    [Tooltip("After a squirrel is caught the cards show at once, but the mouse stays locked and the cards ignore clicks and keys for this long, so a click made in the heat of the chase cannot pick one by mistake.")]
+    [SerializeField] private float offerInputDelaySeconds = 1.3f;
+    private float offerShownAt;
+    private bool offerCursorFree;
     /// <summary>On this screen: the card pop-up is open (the Wolf cannot move or attack).</summary>
     public bool LocalOfferOpen { get; private set; }
 
@@ -73,6 +77,11 @@ public class SquirrelManager : NetworkBehaviour
 
     private void Update()
     {
+        if (LocalOfferOpen && !offerCursorFree && Time.time - offerShownAt >= offerInputDelaySeconds)
+        {
+            offerCursorFree = true;
+            Cursor.lockState = CursorLockMode.None; Cursor.visible = true;
+        }
         if (!IsSpawned || !IsServer) return;
         if (cycle == null) cycle = GetComponent<DayNightCycle>();
         if (zone == null) zone = FindAnyObjectByType<ForestZone>();
@@ -180,14 +189,14 @@ public class SquirrelManager : NetworkBehaviour
     {
         if (!IsLocalWolf()) return;
         shown[0] = a; shown[1] = b; shown[2] = c; LocalOfferOpen = true;
-        Cursor.lockState = CursorLockMode.None; Cursor.visible = true;
+        offerShownAt = Time.time; offerCursorFree = false;   // the cursor is freed only after the short delay (see Update)
     }
 
     [Rpc(SendTo.Everyone)]
     private void CloseOfferRpc()
     {
         if (!LocalOfferOpen) return;
-        LocalOfferOpen = false;
+        LocalOfferOpen = false; offerCursorFree = false;
         Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false;
     }
 
@@ -207,7 +216,8 @@ public class SquirrelManager : NetworkBehaviour
         GUI.color = new Color(0f, 0f, 0f, 0.72f); GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture); GUI.color = Color.white;
         var title = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(34f * scale), alignment = TextAnchor.MiddleCenter };
         title.normal.textColor = new Color(1f, 0.85f, 0.5f);
-        GUI.Label(new Rect(0, Screen.height * 0.14f, Screen.width, 50f * scale), "CHOOSE A PERK", title);
+        bool inputReady = Time.time - offerShownAt >= offerInputDelaySeconds;
+        GUI.Label(new Rect(0, Screen.height * 0.14f, Screen.width, 50f * scale), inputReady ? "CHOOSE A PERK" : "...", title);
         float w = 300f * scale, h = 380f * scale, gap = 40f * scale;
         float x0 = (Screen.width - (3 * w + 2 * gap)) * 0.5f, y0 = (Screen.height - h) * 0.5f + 10f * scale;
         var nameStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(26f * scale), alignment = TextAnchor.MiddleCenter, wordWrap = true };
@@ -218,7 +228,7 @@ public class SquirrelManager : NetworkBehaviour
         {
             var def = Perks[shown[i]];
             var rect = new Rect(x0 + i * (w + gap), y0, w, h);
-            bool hover = rect.Contains(Event.current.mousePosition);
+            bool hover = inputReady && rect.Contains(Event.current.mousePosition);
             GUI.color = hover ? new Color(0.35f, 0.3f, 0.18f, 0.97f) : new Color(0.14f, 0.14f, 0.17f, 0.97f); GUI.DrawTexture(rect, Texture2D.whiteTexture);
             GUI.color = def.tonight ? new Color(1f, 0.55f, 0.3f) : new Color(0.55f, 0.85f, 1f); GUI.DrawTexture(new Rect(rect.x, rect.y, rect.width, 6f * scale), Texture2D.whiteTexture);
             GUI.color = Color.white;
@@ -228,10 +238,10 @@ public class SquirrelManager : NetworkBehaviour
             GUI.Label(new Rect(rect.x + 20f, rect.y + 150f * scale, rect.width - 40f, 140f * scale), def.text, textStyle);
             GUI.Label(new Rect(rect.x, rect.y + h - 50f * scale, rect.width, 30f * scale), def.tonight ? "NEXT NIGHT ONLY" : "PERMANENT", tagStyle);
             GUI.Label(new Rect(rect.x + 10f, rect.y + 8f * scale, 40f * scale, 30f * scale), (i + 1).ToString(), tagStyle);
-            bool pressed = keyboard != null && (i == 0 ? keyboard.digit1Key : i == 1 ? keyboard.digit2Key : keyboard.digit3Key).wasPressedThisFrame;
+            bool pressed = inputReady && keyboard != null && (i == 0 ? keyboard.digit1Key : i == 1 ? keyboard.digit2Key : keyboard.digit3Key).wasPressedThisFrame;
             if ((hover && Event.current.type == EventType.MouseDown && Event.current.button == 0) || pressed)
             {
-                LocalOfferOpen = false; Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false;
+                LocalOfferOpen = false; offerCursorFree = false; Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false;
                 ChooseRpc(i);
                 Event.current.Use();
                 return;
