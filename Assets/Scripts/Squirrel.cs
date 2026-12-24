@@ -14,13 +14,55 @@ public class Squirrel : NetworkBehaviour
     [SerializeField] private float fleeRadius = 12f;
     [SerializeField] private float wanderRadius = 14f;
 
+    private bool caught;
+    /// <summary>True from the moment a slash hit this squirrel until it is removed (a little later).</summary>
+    public bool Caught => caught;
+
+    /// <summary>Server: the squirrel was slashed. It stops, flashes white on every screen, and is removed after "seconds".</summary>
+    public void ServerCatch(float seconds)
+    {
+        if (!IsServer || !IsSpawned || caught) return;
+        caught = true;
+        FlashRpc(seconds);
+        Invoke(nameof(RemoveNow), seconds);
+    }
+
+    private void RemoveNow() { if (IsServer && IsSpawned) NetworkObject.Despawn(true); }
+
+    [Rpc(SendTo.Everyone)]
+    private void FlashRpc(float seconds) { StartCoroutine(Flash(seconds)); }
+
+    private System.Collections.IEnumerator Flash(float seconds)
+    {
+        var renderers = GetComponentsInChildren<Renderer>();
+        var originals = new Material[renderers.Length][];
+        for (int i = 0; i < renderers.Length; i++) originals[i] = renderers[i].sharedMaterials;
+        var shader = Shader.Find("Universal Render Pipeline/Unlit");
+        var white = shader != null ? new Material(shader) : null;
+        if (white != null) white.SetColor("_BaseColor", Color.white);
+        float t = 0f; bool on = false;
+        while (t < seconds)
+        {
+            bool shouldBeWhite = ((int)(t / 0.06f) % 2) == 0;   // blinks white
+            if (shouldBeWhite != on && white != null)
+            {
+                on = shouldBeWhite;
+                for (int i = 0; i < renderers.Length; i++)
+                    if (renderers[i] != null) { var arr = renderers[i].sharedMaterials; for (int m = 0; m < arr.Length; m++) arr[m] = on ? white : originals[i][m]; renderers[i].sharedMaterials = arr; }
+            }
+            t += Time.deltaTime; yield return null;
+        }
+        for (int i = 0; i < renderers.Length; i++) if (renderers[i] != null) renderers[i].sharedMaterials = originals[i];
+        if (white != null) Destroy(white);
+    }
+
     private ForestZone zone;
     private Vector3 target;
     private float retargetAt;
 
     private void Update()
     {
-        if (!IsServer || !IsSpawned) return;
+        if (!IsServer || !IsSpawned || caught) return;
         if (zone == null) zone = FindAnyObjectByType<ForestZone>();
         float dt = Time.deltaTime;
         var pos = transform.position;

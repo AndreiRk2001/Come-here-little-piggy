@@ -58,8 +58,11 @@ public class SquirrelManager : NetworkBehaviour
     private bool offerOpen;
     private float offerCloseAt;
     private readonly int[] shown = new int[3];
-    [Tooltip("After a squirrel is caught the cards show at once, but the mouse stays locked and the cards ignore clicks and keys for this long, so a click made in the heat of the chase cannot pick one by mistake.")]
-    [SerializeField] private float offerInputDelaySeconds = 1.3f;
+    [Tooltip("The cards appear this long after the slash hit the squirrel (it flashes white and disappears first).")]
+    [SerializeField] private float offerAfterHitSeconds = 0.5f;
+    [Tooltip("A click that is made in the first moments after the cards appear is ignored (a slash made just before).")]
+    [SerializeField] private float offerClickGuardSeconds = 0.12f;
+    private float offerNotBefore;
     private float offerShownAt;
     private bool offerCursorFree;
     /// <summary>On this screen: the card pop-up is open (the Wolf cannot move or attack).</summary>
@@ -77,7 +80,7 @@ public class SquirrelManager : NetworkBehaviour
 
     private void Update()
     {
-        if (LocalOfferOpen && !offerCursorFree && Time.time - offerShownAt >= offerInputDelaySeconds)
+        if (LocalOfferOpen && !offerCursorFree && Time.time - offerShownAt >= offerClickGuardSeconds)
         {
             offerCursorFree = true;
             Cursor.lockState = CursorLockMode.None; Cursor.visible = true;
@@ -94,6 +97,7 @@ public class SquirrelManager : NetworkBehaviour
         }
 
         if (offerOpen && Time.time >= offerCloseAt) ServerPick(Random.Range(0, 3));   // no answer: a card is picked for the Wolf
+        if (pendingOffers > 0 && !offerOpen) ServerTryOffer();
         alive.RemoveAll(s => s == null || !s.IsSpawned);
         bool squirrelTime = cycle == null || !cycle.IsReady || (cycle.Phase == CyclePhase.Day && cycle.Remaining > vanishBeforeNightSeconds);
         if (!squirrelTime)
@@ -142,15 +146,16 @@ public class SquirrelManager : NetworkBehaviour
     public void ServerEaten(Squirrel squirrel)
     {
         if (!IsServer) return;
-        if (squirrel != null && squirrel.IsSpawned) squirrel.NetworkObject.Despawn(true);
+        if (squirrel != null && squirrel.Caught) return;   // already caught by this slash
+        if (squirrel != null && squirrel.IsSpawned) squirrel.ServerCatch(0.35f);   // it flashes white on every screen, then goes
         stacks.Value = Mathf.Min(maxStacks, stacks.Value + 1);
         pendingOffers++;
-        ServerTryOffer();
+        offerNotBefore = Time.time + offerAfterHitSeconds;   // the cards come a moment after the hit, once the squirrel has flashed and gone
     }
 
     private void ServerTryOffer()
     {
-        if (offerOpen || pendingOffers <= 0) return;
+        if (offerOpen || pendingOffers <= 0 || Time.time < offerNotBefore) return;
         var pool = new System.Collections.Generic.List<int>();
         for (int i = 0; i < Perks.Length; i++) pool.Add(i);
         int Take() { int k = Random.Range(0, pool.Count); int v = pool[k]; pool.RemoveAt(k); return v; }
@@ -216,7 +221,7 @@ public class SquirrelManager : NetworkBehaviour
         GUI.color = new Color(0f, 0f, 0f, 0.72f); GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture); GUI.color = Color.white;
         var title = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(34f * scale), alignment = TextAnchor.MiddleCenter };
         title.normal.textColor = new Color(1f, 0.85f, 0.5f);
-        bool inputReady = Time.time - offerShownAt >= offerInputDelaySeconds;
+        bool inputReady = Time.time - offerShownAt >= offerClickGuardSeconds;
         GUI.Label(new Rect(0, Screen.height * 0.14f, Screen.width, 50f * scale), inputReady ? "CHOOSE A PERK" : "...", title);
         float w = 300f * scale, h = 380f * scale, gap = 40f * scale;
         float x0 = (Screen.width - (3 * w + 2 * gap)) * 0.5f, y0 = (Screen.height - h) * 0.5f + 10f * scale;

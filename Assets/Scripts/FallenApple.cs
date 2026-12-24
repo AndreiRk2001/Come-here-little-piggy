@@ -36,6 +36,8 @@ public class FallenApple : NetworkBehaviour
     public double FellAt => fellAt.Value;
     public bool Landed => IsSpawned && landed.Value;
     public bool ServerConsumed => consumed;
+    /// <summary>Only a fully red apple can be eaten; one that was knocked down too early is just lost.</summary>
+    public bool Ripe => ripeness.Value >= 0.999f;
     public float Radius => radius;
 
     /// <summary>Server only, before Spawn().</summary>
@@ -99,7 +101,7 @@ public class FallenApple : NetworkBehaviour
     /// <summary>Server only. True exactly once: the first caller gets the apple, anyone after that gets nothing.</summary>
     public bool ServerTryConsume()
     {
-        if (!IsServer || !IsSpawned || consumed || !landed.Value) return false;
+        if (!IsServer || !IsSpawned || consumed || !landed.Value || !Ripe) return false;
         consumed = true;
         NetworkObject.Despawn(true);
         return true;

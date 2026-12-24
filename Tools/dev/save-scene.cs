@@ -1,0 +1,1 @@
+var sc = UnityEngine.SceneManagement.SceneManager.GetActiveScene(); UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(sc); return "saved=" + UnityEditor.SceneManagement.EditorSceneManager.SaveScene(sc);

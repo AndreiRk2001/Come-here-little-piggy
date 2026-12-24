@@ -33,7 +33,8 @@ public class Hotbar : MonoBehaviour
     private MatchState match;
     private GUIStyle numberStyle, labelStyle, noteStyle;
     private BuildSystem build;
-    private GameObject viewBuild, viewSledge;
+    private GameObject viewBuild, viewSledge, viewStone;
+    private Mesh viewSphere;
     private Material viewMaterial;
     private Mesh viewCylinder;
     private Camera viewCamera;
@@ -112,6 +113,13 @@ public class Hotbar : MonoBehaviour
     }
 
     private float nextThrowAt;
+    private bool throwCharging;
+    private string hintText; private float hintUntil;
+    /// <summary>The server refused the throw: say why, and let the Pig try again at once (unless it was only the cooldown).</summary>
+    public void ThrowRefused(string why) { Hint("NOT THROWN: " + why.ToUpper()); if (why != "cooldown") nextThrowAt = 0f; }
+
+    private void Hint(string text) { hintText = text; hintUntil = Time.time + 1.2f; }
+    private float throwChargeTime;
     private FirstPersonController pigController;
     private Inventory inventory;
 
@@ -124,15 +132,32 @@ public class Hotbar : MonoBehaviour
         bool locked = Cursor.lockState == CursorLockMode.Locked && !menuOpen;
         var mouse = Mouse.current;
         pigController.ZoomHeld = StonesSelected && locked && mouse != null && mouse.rightButton.isPressed;
-        if (!StonesSelected || !locked || mouse == null || pigController.IsHiding) return;
+        if (!StonesSelected || !locked || mouse == null || pigController.IsHiding) { throwCharging = false; pigController.ThrowCharging = false; return; }
         if (inventory == null) inventory = GetComponent<Inventory>();
         if (viewCamera == null) viewCamera = GetComponentInChildren<Camera>(true);
-        if (mouse.leftButton.wasPressedThisFrame && Time.time >= nextThrowAt && viewCamera != null && inventory != null && inventory.CanAfford(0, pigController.StoneCost, 0))
+        if (viewCamera == null || inventory == null) return;
+        // hold the left button to charge (a farther throw), release to throw; the throw costs 3 stones and starts the cooldown
+        if (!throwCharging)
         {
-            nextThrowAt = Time.time + pigController.ThrowCooldown;
-            var t = viewCamera.transform;
-            pigController.RequestThrow(t.position + t.forward * 0.6f - t.up * 0.12f, t.forward);
+            if (mouse.leftButton.wasPressedThisFrame)
+            {
+                if (Time.time < nextThrowAt) Hint("STONE READY IN " + (nextThrowAt - Time.time).ToString("0.0") + " s");
+                else if (!inventory.CanAfford(0, pigController.StoneCost, 0)) Hint("NEED " + pigController.StoneCost + " STONES");
+                else { throwCharging = true; throwChargeTime = 0f; }
+            }
         }
+        else
+        {
+            throwChargeTime = Mathf.Min(pigController.ThrowChargeSeconds, throwChargeTime + Time.deltaTime);
+            if (!mouse.leftButton.isPressed)
+            {
+                throwCharging = false;
+                nextThrowAt = Time.time + pigController.ThrowCooldown;
+                var t = viewCamera.transform;
+                pigController.RequestThrow(t.position + t.forward * 0.6f - t.up * 0.12f, t.forward, throwChargeTime / Mathf.Max(0.05f, pigController.ThrowChargeSeconds));
+            }
+        }
+        pigController.ThrowCharging = throwCharging;
     }
 
     /// <summary>The little note under a slot: cooldown, cost, or what is missing.</summary>
@@ -158,11 +183,12 @@ public class Hotbar : MonoBehaviour
     {
         bool pig = !wolf;
         if (viewCamera == null) viewCamera = GetComponentInChildren<Camera>(true);
-        if (!pig || viewCamera == null) { if (viewBuild != null) viewBuild.SetActive(false); if (viewSledge != null) viewSledge.SetActive(false); return; }
+        if (!pig || viewCamera == null) { if (viewBuild != null) viewBuild.SetActive(false); if (viewSledge != null) viewSledge.SetActive(false); if (viewStone != null) viewStone.SetActive(false); return; }
         if (viewBuild == null) CreateViewmodels();
         if (viewBuild == null) return;
         viewBuild.SetActive(Selected == 0);
         viewSledge.SetActive(Selected == 1);
+        if (viewStone != null) viewStone.SetActive(Selected == 2 && (throwCharging || Time.time >= nextThrowAt));   // gone from the hand while the next stone is being picked up
         if (swingT >= 0f && viewBuild != null)
         {
             swingT += Time.deltaTime;
@@ -184,6 +210,15 @@ public class Hotbar : MonoBehaviour
         var temp = GameObject.CreatePrimitive(PrimitiveType.Cylinder); viewCylinder = temp.GetComponent<MeshFilter>().sharedMesh; Destroy(temp);
         viewBuild = MakeTool("ViewBuildHammer", 0.62f, 0.04f, 0.13f, 0.06f, new Vector3(0.5f, -0.78f, 0.8f), BuildViewRotation, darkWood: true);   // the same look as the one the others see: tan handle, light head
         viewSledge = MakeTool("ViewSledgehammer", 0.8f, 0.05f, 0.34f, 0.22f, new Vector3(0.82f, -0.88f, 0.95f), BuildViewRotation, darkWood: false);     // orange handle and a grey head, at the right edge
+        // a stone in the right hand, low in the view (slot 3)
+        var tmpSphere = GameObject.CreatePrimitive(PrimitiveType.Sphere); viewSphere = tmpSphere.GetComponent<MeshFilter>().sharedMesh; Destroy(tmpSphere);
+        viewStone = new GameObject("ViewStone") { hideFlags = HideFlags.DontSave };
+        viewStone.transform.SetParent(viewCamera.transform, false);
+        viewStone.transform.localPosition = new Vector3(0.32f, -0.3f, 0.62f); viewStone.transform.localScale = new Vector3(0.2f, 0.15f, 0.19f);
+        viewStone.AddComponent<MeshFilter>().sharedMesh = viewSphere;
+        var stoneRenderer = viewStone.AddComponent<MeshRenderer>(); stoneRenderer.sharedMaterial = darkMaterial(new Color(0.5f, 0.52f, 0.58f), ref capMat2);
+        stoneRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; stoneRenderer.receiveShadows = false;
+        viewStone.SetActive(false);
     }
 
     /// <summary>A handle (a thin cylinder) with a head (a thicker, shorter cylinder across its top), parented to the camera.</summary>
@@ -207,7 +242,7 @@ public class Hotbar : MonoBehaviour
         return root;
     }
 
-    private Material dark, steel, capMat;
+    private Material dark, steel, capMat, capMat2;
     private Material darkMaterial(Color colour, ref Material cache)
     {
         if (cache == null) { var model = GetComponent<CharacterModel>(); cache = model != null ? model.MakeToolMaterial(colour) : viewMaterial; }
@@ -233,6 +268,8 @@ public class Hotbar : MonoBehaviour
     {
         if (viewBuild != null) Destroy(viewBuild);
         if (viewSledge != null) Destroy(viewSledge);
+        if (viewStone != null) Destroy(viewStone);
+        if (capMat2 != null) Destroy(capMat2);
         if (viewMaterial != null) Destroy(viewMaterial);
         if (dark != null) Destroy(dark);
         if (steel != null) Destroy(steel);
@@ -279,6 +316,20 @@ public class Hotbar : MonoBehaviour
                 string note = SlotNote(i);
                 if (!string.IsNullOrEmpty(note)) { noteStyle.normal.textColor = new Color(0.7f, 0.78f, 0.85f); GUI.Label(new Rect(r.x, r.y, r.width, r.height - 3f * scale), note, noteStyle); }
             }
+        }
+        if (!string.IsNullOrEmpty(hintText) && Time.time < hintUntil)   // why nothing was thrown
+        {
+            noteStyle.fontSize = Mathf.RoundToInt(18f * scale); noteStyle.alignment = TextAnchor.MiddleCenter;
+            noteStyle.normal.textColor = new Color(1f, 0.8f, 0.5f);
+            GUI.Label(new Rect(0f, Screen.height * 0.5f + 40f * scale, Screen.width, 30f * scale), hintText, noteStyle);
+            noteStyle.alignment = TextAnchor.LowerCenter;
+        }
+        if (throwCharging && pigController != null)   // the throw POWER bar (under the crosshair): the longer you hold, the farther it flies; letting go at any moment throws
+        {
+            float bw = 220f * scale, bh = 12f * scale;
+            var bar = new Rect((Screen.width - bw) * 0.5f, Screen.height * 0.5f + 70f * scale, bw, bh);
+            GUI.color = new Color(0f, 0f, 0f, 0.6f); GUI.DrawTexture(new Rect(bar.x - 2f, bar.y - 2f, bar.width + 4f, bar.height + 4f), Texture2D.whiteTexture);
+            GUI.color = new Color(1f, 0.85f, 0.3f); GUI.DrawTexture(new Rect(bar.x, bar.y, bar.width * Mathf.Clamp01(throwChargeTime / Mathf.Max(0.05f, pigController.ThrowChargeSeconds)), bar.height), Texture2D.whiteTexture);
         }
         GUI.color = prev;
     }

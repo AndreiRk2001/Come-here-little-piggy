@@ -1,6 +1,7 @@
 using System;
 using Unity.Netcode;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.Rendering;
 
 public enum CyclePhase : byte { Day = 0, Night = 1 }
@@ -269,6 +270,23 @@ public class DayNightCycle : NetworkBehaviour
         state.Value = s;
     }
 
+    /// <summary>Creative Mode testing tools: 0 = show the Wolf the perk cards (as if it caught a squirrel), 1 = Wolf loses 50 HP, 2 = stun the Wolf 1 s.</summary>
+    public void RequestDevAction(int what) { if (IsSpawned) DevActionRpc(what); }
+
+    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
+    private void DevActionRpc(int what, RpcParams rpcParams = default)
+    {
+        if (!IsServer || !SenderIsCreative(rpcParams.Receive.SenderClientId)) return;
+        if (what == 0) { var squirrels = GetComponent<SquirrelManager>(); if (squirrels != null) squirrels.ServerEaten(null); return; }
+        foreach (var client in NetworkManager.ConnectedClientsList)
+        {
+            var p = client.PlayerObject;
+            if (p == null || !p.TryGetComponent(out WolfController wolf) || !wolf.IsActiveWolf) continue;
+            if (what == 1 && p.TryGetComponent(out Health h)) h.TakeDamage(50, DeathCause.Stones);
+            if (what == 2) wolf.ServerStun(1f);
+        }
+    }
+
     /// <summary>Server only. Returns true if the phase was changed.</summary>
     public bool ServerHandleSkip(ulong senderClientId, bool skipDay, int expectedIndex)
     {
@@ -524,14 +542,22 @@ public class DayNightCycle : NetworkBehaviour
 
         // Creative Mode testing tools, top-left under the FPS / players text
         var local = NetworkManager != null && NetworkManager.LocalClient != null ? NetworkManager.LocalClient.PlayerObject : null;
-        if (local != null && local.TryGetComponent(out Inventory inv) && inv.Creative)
+        if (Event.current.type == EventType.Layout && Keyboard.current != null && Keyboard.current.f2Key.wasPressedThisFrame) cheatPanelShown = !cheatPanelShown;
+        bool buildingNow = local != null && local.TryGetComponent(out BuildSystem buildSys) && (buildSys.MenuOpen || buildSys.SelectedItem >= 0);   // the panel never covers what you are building
+        if (local != null && local.TryGetComponent(out Inventory inv) && inv.Creative && cheatPanelShown && !buildingNow)
         {
             float w = 150f * scale, h = 34f * scale, x = 12f * scale, top = 78f * scale;
             if (GUI.Button(new Rect(x, top, w, h), "SKIP DAY")) RequestSkip(true);
             if (GUI.Button(new Rect(x, top + h + 6f * scale, w, h), "SKIP NIGHT")) RequestSkip(false);
             if (day && GUI.Button(new Rect(x, top + 2f * (h + 6f * scale), w, h), "LAST 20 s")) RequestLastSeconds();
+            float y3 = top + 3f * (h + 6f * scale);
+            if (GUI.Button(new Rect(x, y3, w, h), "PERK CARDS")) RequestDevAction(0);
+            if (GUI.Button(new Rect(x, y3 + h + 6f * scale, w, h), "WOLF -50 HP")) RequestDevAction(1);
+            if (GUI.Button(new Rect(x, y3 + 2f * (h + 6f * scale), w, h), "STUN WOLF 1 s")) RequestDevAction(2);
         }
     }
+
+    private bool cheatPanelShown = true;   // F2 shows or hides the Creative Mode test buttons
 
     private static void DrawOutlined(Rect rect, string text, GUIStyle style, Color color)
     {

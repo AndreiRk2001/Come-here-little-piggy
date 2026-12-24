@@ -11,7 +11,7 @@ public class BuildCatalog : ScriptableObject
     public enum PartMaterial { Wood, Stone, Hay }
 
     /// <summary>What a piece is, for the placement rules. Other = no rules defined (not placeable).</summary>
-    public enum PieceKind { Foundation, Wall, Roof, Other }
+    public enum PieceKind { Foundation, Wall, Roof, Other, Ladder }
 
     [Serializable]
     public struct Part
@@ -40,6 +40,10 @@ public class BuildCatalog : ScriptableObject
         public PieceKind kind = PieceKind.Other;
         [Tooltip("Shown in the build menu and placeable. Untick to keep the data but remove it from the game (complete structures are off).")]
         public bool buildable = true;
+        [Tooltip("The piece has a real door that opens and closes with E (the wall with a doorway).")]
+        public bool hasDoor;
+        [Tooltip("Can only be built in wood (it only shows on the WOOD tab).")]
+        public bool woodOnly;
         [Header("Cost (taken from the builder's own inventory)")]
         public int wood;
         public int stone;

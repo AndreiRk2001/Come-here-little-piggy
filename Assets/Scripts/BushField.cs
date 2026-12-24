@@ -39,6 +39,31 @@ public class BushField : MonoBehaviour
     private readonly List<float> sizes = new List<float>();
     private readonly List<float> yaws = new List<float>();
     private readonly List<Object> created = new List<Object>();
+    private readonly List<Transform> bushRoots = new List<Transform>();
+    private readonly HashSet<int> removedBushes = new HashSet<int>();
+
+    /// <summary>The Wolf blew this bush away: it disappears for everybody and nobody can hide in it any more.</summary>
+    public void SetRemoved(int index)
+    {
+        if (index < 0 || index >= bushRoots.Count) return;
+        removedBushes.Add(index);
+        if (bushRoots[index] != null) bushRoots[index].gameObject.SetActive(false);
+    }
+    public bool IsRemoved(int index) => removedBushes.Contains(index);
+
+    /// <summary>Removes the bushes whose middle lies in this box (plus about a bush radius): a foundation has been built there. Every peer does the same.</summary>
+    public void RemoveInBox(Vector3 centre, Vector3 halfExtents, Quaternion rotation)
+    {
+        EnsureGenerated();
+        var inverse = Quaternion.Inverse(rotation);
+        for (int i = 0; i < centres.Count; i++)
+        {
+            if (removedBushes.Contains(i)) continue;
+            var local = inverse * (new Vector3(centres[i].x, centre.y, centres[i].y) - centre);
+            float reach = 1.4f * (i < sizes.Count ? sizes[i] : 1f);
+            if (Mathf.Abs(local.x) <= halfExtents.x + reach && Mathf.Abs(local.z) <= halfExtents.z + reach) SetRemoved(i);
+        }
+    }
     private GameObject holder;
     private Texture2D white;
 
@@ -52,6 +77,7 @@ public class BushField : MonoBehaviour
         index = -1; distance = float.MaxValue;
         for (int i = 0; i < centres.Count; i++)
         {
+            if (removedBushes.Contains(i)) continue;
             var centre = new Vector3(centres[i].x, 0.55f, centres[i].y);
             var toCentre = centre - ray.origin;
             float along = Vector3.Dot(toCentre, ray.direction);
@@ -157,6 +183,7 @@ public class BushField : MonoBehaviour
             sizes.Add(size);
             var bush = new GameObject("Bush").transform;
             bush.SetParent(holder.transform, false);
+            bushRoots.Add(bush);
             bush.position = new Vector3(c.x, 0f, c.y);
             float yaw = (float)visualRng.NextDouble() * 360f;
             yaws.Add(yaw);

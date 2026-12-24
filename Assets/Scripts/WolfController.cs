@@ -57,6 +57,10 @@ public class WolfController : NetworkBehaviour
     [Tooltip("Two presses of Shift within this time start it.")]
     [SerializeField] private float superDoubleTapSeconds = 0.3f;
     [SerializeField] private float superFovBoost = 14f;
+    [Tooltip("After the super sprint ends the speed falls to the normal one over about this many seconds, and the body rises slowly.")]
+    [SerializeField] private float superEaseSeconds = 0.7f;
+    [Tooltip("While the breath bar fills (blow) the Wolf walks at this share of its speed (0.1 = -90%).")]
+    [SerializeField] private float blowChargeSpeedFactor = 0.1f;
     [Header("After a landed hit")]
     [Tooltip("The Wolf is slowed for this many seconds after hitting a Pig (it cannot sprint meanwhile).")]
     [SerializeField] private float hitSlowSeconds = 1.5f;
@@ -88,10 +92,29 @@ public class WolfController : NetworkBehaviour
     public bool IsSuper => netSuper.Value;
     private float superBar = 1f, lastShiftTap = -9f, slowUntil;
     private bool superActive, superRecharging;
+    private float smoothSpeed;
+    /// <summary>Server: how the Wolf moved recently (a client-owned Wolf is only seen through its network updates).</summary>
+    public Vector3 ServerVelocity { get; private set; }
+    private Vector3 lastServerPosition; private bool haveServerPosition;
+    private bool lastWasSuper;
+    private WolfAttack attack;
+    private bool wasSuperNet; private float riseSlowUntil;
     /// <summary>0..1: how full the super-sprint bar is (owner).</summary>
     public float SuperBar => superBar;
     /// <summary>Owner: slows the Wolf for a moment (after it hit a Pig).</summary>
     private float slowFactorNow = 0.5f;
+    private float stunUntil;
+    /// <summary>True while the Wolf is stunned (a stone hit it): it cannot move, look or attack.</summary>
+    public bool IsStunned => IsOwner && Time.time < stunUntil;
+    /// <summary>Server: stuns the Wolf for "seconds" and shows the dizzy birds to everybody.</summary>
+    public void ServerStun(float seconds) { if (IsServer && seconds > 0f) { StunRpc(seconds); StunVisualRpc(seconds); } }
+    [Rpc(SendTo.Owner)]
+    private void StunRpc(float seconds) { stunUntil = Time.time + seconds; }
+    [Rpc(SendTo.Everyone)]
+    private void StunVisualRpc(float seconds)
+    {
+        if (TryGetComponent(out CharacterAnimator anim)) StunBirds.Spawn(anim.HeadTransform, seconds);
+    }
     public void SlowDown() { if (IsOwner) { slowUntil = Time.time + hitSlowSeconds; slowFactorNow = hitSlowFactor; } }
     /// <summary>Server: slows the Wolf (a stone hit it): speed multiplier "factor" for "seconds".</summary>
     public void ServerSlow(float seconds, float factor) { if (IsServer) SlowRpc(seconds, factor); }
@@ -127,6 +150,7 @@ public class WolfController : NetworkBehaviour
         controller = GetComponent<CharacterController>();
         character = GetComponent<PlayerCharacter>();
         health = GetComponent<Health>();
+        attack = GetComponent<WolfAttack>();
 
         baseHeight = controller.height;
         baseCenterY = controller.center.y;
@@ -190,6 +214,12 @@ public class WolfController : NetworkBehaviour
         if (!IsSpawned) return;
 
         UpdateCrouchVisuals(); // every copy, so remote Wolves are sized and crouch correctly
+        if (IsServer && !IsOwner)
+        {
+            var now = transform.position;
+            if (haveServerPosition && Time.deltaTime > 0f) ServerVelocity = Vector3.Lerp(ServerVelocity, (now - lastServerPosition) / Time.deltaTime, 0.3f);
+            lastServerPosition = now; haveServerPosition = true;
+        }
         if (IsOwner) Shader.SetGlobalFloat("_CollectSparkleHide", character != null && character.HasChosen ? 1f : 0f);   // the Wolf does not see the collectable stars: they are for the Pigs
 
         if (!IsOwner || !CanControl) return;
@@ -223,6 +253,7 @@ public class WolfController : NetworkBehaviour
 
         if (Time.time < lookFrozenUntil) return;   // hit-stop: the view holds still for a few hundredths of a second
         if (Squirrels != null && Squirrels.LocalOfferOpen) return;   // choosing a perk: the view holds still too
+        if (Time.time < stunUntil) return;   // stunned: the view holds still too
 
         Vector2 delta = mouse.delta.ReadValue() * mouseSensitivity;
 
@@ -254,8 +285,10 @@ public class WolfController : NetworkBehaviour
             crouchHeld = keyboard.leftCtrlKey.isPressed || keyboard.cKey.isPressed;
         }
         var perks = Squirrels;
+        bool stunned = Time.time < stunUntil;
         bool offerOpen = perks != null && perks.LocalOfferOpen;   // choosing a perk card: the Wolf stands still
-        if (offerOpen) { input = Vector2.zero; jumpPressed = false; sprintHeld = false; crouchHeld = false; }
+        bool blowingNow = attack != null && attack.IsBlowing;   // the Wolf stands still while it blows
+        if (offerOpen || stunned || blowingNow) { input = Vector2.zero; jumpPressed = false; sprintHeld = false; crouchHeld = false; }
         input = Vector2.ClampMagnitude(input, 1f);
 
         // SUPER SPRINT: double-tap Shift, by day, in the forest, with a full bar. Once started it cannot be stopped: only an empty bar ends it.
@@ -292,6 +325,13 @@ public class WolfController : NetworkBehaviour
         else if (sprinting) speed *= sprintMultiplier * (perks != null ? perks.PerkSprintMultiplier : 1f);
         if (perks != null) speed *= perks.PerkSpeedMultiplier;
         if (slowed) speed *= slowFactorNow;
+        if (attack != null && attack.IsChargingBlow) speed *= blowChargeSpeedFactor;   // filling the breath: the Wolf hardly moves
+        // coming out of the super sprint the speed falls gradually instead of dropping to the sprint at once
+        if (speed >= smoothSpeed) smoothSpeed = speed;
+        else smoothSpeed = Mathf.MoveTowards(smoothSpeed, speed, ((superRunSpeed - walkSpeed * sprintMultiplier) / Mathf.Max(0.2f, superEaseSeconds)) * Time.deltaTime);
+        if (!lastWasSuper && !superActive) smoothSpeed = speed;   // only the super sprint is eased out; everything else changes at once, as before
+        lastWasSuper = superActive || (lastWasSuper && smoothSpeed > speed + 0.05f);
+        speed = smoothSpeed;
 
         // FOV widens while sprinting.
         if (playerCamera != null)
@@ -436,7 +476,10 @@ public class WolfController : NetworkBehaviour
     private void UpdateCrouchVisuals()
     {
         float target = netCrouching.Value || netSuper.Value ? 1f : 0f;   // the super sprint is run on four legs, as low as a crouch
-        crouchAmount = Mathf.MoveTowards(crouchAmount, target, crouchTransitionSpeed * Time.deltaTime);
+        if (wasSuperNet && !netSuper.Value) riseSlowUntil = Time.time + superEaseSeconds;   // the super sprint just ended: stand up slowly
+        wasSuperNet = netSuper.Value;
+        float rate = Time.time < riseSlowUntil ? 1f / Mathf.Max(0.2f, superEaseSeconds) : crouchTransitionSpeed;
+        crouchAmount = Mathf.MoveTowards(crouchAmount, target, rate * Time.deltaTime);
 
         float factor = Mathf.Lerp(1f, crouchHeightFactor, crouchAmount);
         float height = standHeight * factor;

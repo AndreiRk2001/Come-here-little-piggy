@@ -36,6 +36,9 @@ public class BuildSystem : NetworkBehaviour
     [Tooltip("Rotation step with snapping OFF.")]
     [SerializeField] private float rotateStep = 15f;
 
+    [Tooltip("How far a ladder stands from the middle plane of the wall it leans on, metres.")]
+    [SerializeField] private float ladderWallOffset = 0.17f;
+
     [Header("Snapping")]
     [SerializeField] private bool snappingOnByDefault = true;
     [Tooltip("Foundation grid size (a foundation is 3 x 3).")]
@@ -302,6 +305,7 @@ public class BuildSystem : NetworkBehaviour
         bool affordable = inventory == null || inventory.CanAfford(cw, cs, ch);
         ghostValid = ghostResult == PlaceResult.Ok && affordable;
         ghostReason = ghostResult != PlaceResult.Ok ? ReasonText(ghostResult) : (!affordable ? "NOT ENOUGH RESOURCES" : "");
+        if (item.woodOnly && SelectedMaterial != BuildCatalog.PartMaterial.Wood) { ghostValid = false; ghostReason = "WOOD ONLY"; }
 
         ghost.transform.SetPositionAndRotation(ghostPosition, Quaternion.Euler(0f, yaw, 0f));
         var mat = ghostValid ? ghostGreen : ghostRed;
@@ -369,6 +373,17 @@ public class BuildSystem : NetworkBehaviour
                     Consider(pos, YawOf(p));   // directly on top of that wall (the next level)
                 }
             }
+            else if (kind == BuildCatalog.PieceKind.Ladder && pk == BuildCatalog.PieceKind.Ladder)
+            {
+                Consider(pos + Vector3.up * LadderZone.Height, YawOf(p));   // the next ladder goes right on top of this one
+            }
+            else if (kind == BuildCatalog.PieceKind.Ladder && pk == BuildCatalog.PieceKind.Wall)
+            {
+                // against either face of a wall, wherever along it you aim
+                float lx = Mathf.Clamp((Quaternion.Inverse(rot) * (aim - pos)).x, -1.1f, 1.1f);
+                Consider(pos + rot * new Vector3(lx, 0f, ladderWallOffset), YawOf(p));
+                Consider(pos + rot * new Vector3(lx, 0f, -ladderWallOffset), YawOf(p) + 180f);
+            }
             else if (kind == BuildCatalog.PieceKind.Roof && pk == BuildCatalog.PieceKind.Roof)
             {
                 // the next roof of a roof field: one grid cell to the side, so roofs tile into a complete square
@@ -381,8 +396,9 @@ public class BuildSystem : NetworkBehaviour
             {
                 // the roof's centre sits one half-cell to either side of a wall, so that wall is on its edge
                 float h = gridSize * 0.5f;
-                Consider(pos + rot * new Vector3(0f, 0f, h), YawOf(p));
-                Consider(pos + rot * new Vector3(0f, 0f, -h), YawOf(p));
+                Info(p.ItemIndex, out _, out float wallTopOffset);
+                Consider(pos + Vector3.up * wallTopOffset + rot * new Vector3(0f, 0f, h), YawOf(p));   // at the height of THAT wall's top
+                Consider(pos + Vector3.up * wallTopOffset + rot * new Vector3(0f, 0f, -h), YawOf(p));
             }
         }
 
@@ -488,17 +504,51 @@ public class BuildSystem : NetworkBehaviour
                 break;
             }
 
+            case BuildCatalog.PieceKind.Ladder:
+            {
+                // leans on the face of a wall, the climbing side facing away from the wall
+                BuildingPiece bestWall = null; float bestScore = float.MaxValue; Vector3 bestPos = desired; int bestLevel = 0;
+                // A) on top of a ladder that already stands there: the bottom of the new one meets the top of the old one (one long ladder)
+                foreach (var p in pieces)
+                {
+                    if (KindOf(p) != BuildCatalog.PieceKind.Ladder || p.Collapsing) continue;
+                    var flatGap = new Vector2(desired.x - p.transform.position.x, desired.z - p.transform.position.z).magnitude;
+                    if (flatGap > 0.8f || Mathf.Abs(Mathf.DeltaAngle(yaw, YawOf(p))) > 25f) continue;
+                    float topBase = p.transform.position.y + LadderZone.Height;
+                    if (IsLadderAt(pieces, p.transform.position.x, p.transform.position.z, topBase)) continue;   // already extended
+                    float score = Mathf.Abs(topBase - desired.y) * 10f + flatGap * 0.5f;
+                    if (score < bestScore) { bestScore = score; bestWall = p; bestLevel = p.Level; bestPos = new Vector3(p.transform.position.x, topBase, p.transform.position.z); }
+                }
+                // B) leaning on the face of a wall
+                foreach (var p in pieces)
+                {
+                    if (KindOf(p) != BuildCatalog.PieceKind.Wall) continue;
+                    var wallRot = Quaternion.Euler(0f, YawOf(p), 0f);
+                    var local = Quaternion.Inverse(wallRot) * (desired - p.transform.position);
+                    if (Mathf.Abs(local.x) > 1.2f || Mathf.Abs(local.z) < 0.02f || Mathf.Abs(local.z) > 0.9f) continue;
+                    float side = local.z >= 0f ? 1f : -1f;
+                    if (Mathf.Abs(Mathf.DeltaAngle(yaw, YawOf(p) + (side > 0f ? 0f : 180f))) > 25f) continue;   // turn it to face away from the wall (R)
+                    float score = Mathf.Abs(p.transform.position.y - desired.y) * 10f + Mathf.Abs(local.z);   // the wall at the height you aim at, then the nearest face
+                    if (score < bestScore) { bestScore = score; bestWall = p; bestLevel = p.Level; bestPos = p.transform.position + wallRot * new Vector3(Mathf.Clamp(local.x, -1.1f, 1.1f), 0f, side * ladderWallOffset); }
+                }
+                if (bestWall == null) return PlaceResult.NoSupport;
+                position = bestPos; level = bestLevel;
+                break;
+            }
+
             case BuildCatalog.PieceKind.Roof:
             {
-                // supported by walls whose top lies under the roof; it rests on the HIGHEST such walls
-                float topY = float.MinValue; int topLevel = 0; bool any = false;
+                // supported by walls whose top lies under the roof. With walls on several levels the roof goes on the level you aim at
+                // (the wall top nearest to the aimed height), so a floor for the next storey can be laid below the upper walls.
+                float topY = float.MinValue; int topLevel = 0; bool any = false; float bestGap = float.MaxValue;
                 foreach (var p in pieces)
                 {
                     if (KindOf(p) != BuildCatalog.PieceKind.Wall) continue;
                     Info(p.ItemIndex, out _, out float pHeight);
                     if (!InsideFootprint(p.transform.position, desired, yaw, half2, supportTolerance)) continue;
                     float top = p.transform.position.y + pHeight;
-                    if (top > topY) { topY = top; topLevel = p.Level; }
+                    float gap = Mathf.Abs(top - desired.y);
+                    if (gap < bestGap) { bestGap = gap; topY = top; topLevel = p.Level; }
                     any = true;
                 }
                 if (!any) return PlaceResult.NoSupport;
@@ -534,6 +584,7 @@ public class BuildSystem : NetworkBehaviour
                 if (item.kind == BuildCatalog.PieceKind.Wall && (pk == BuildCatalog.PieceKind.Foundation || pk == BuildCatalog.PieceKind.Wall)) continue;
                 if (item.kind == BuildCatalog.PieceKind.Roof && (pk == BuildCatalog.PieceKind.Wall || pk == BuildCatalog.PieceKind.Foundation)) continue;
                 if (item.kind == BuildCatalog.PieceKind.Roof && pk == BuildCatalog.PieceKind.Roof) continue;   // neighbouring roofs share an edge; the "same place" rule above stops real duplicates
+                if (item.kind == BuildCatalog.PieceKind.Ladder && (pk == BuildCatalog.PieceKind.Wall || pk == BuildCatalog.PieceKind.Foundation || pk == BuildCatalog.PieceKind.Roof || pk == BuildCatalog.PieceKind.Ladder)) continue;   // it leans on them, and ladders may be stacked into one long ladder
             }
             return PlaceResult.Obstructed;                                         // tree, rock, log, resource, player, other structure
         }
@@ -553,6 +604,13 @@ public class BuildSystem : NetworkBehaviour
     {
         var player = col.GetComponentInParent<PlayerCharacter>();
         return player != null && !player.HasChosen;
+    }
+
+    private static bool IsLadderAt(BuildingPiece[] pieces, float x, float z, float baseY)
+    {
+        foreach (var p in pieces)
+            if (!p.Collapsing && p.ItemData != null && p.Kind == BuildCatalog.PieceKind.Ladder && Mathf.Abs(p.transform.position.x - x) < 0.3f && Mathf.Abs(p.transform.position.z - z) < 0.3f && Mathf.Abs(p.transform.position.y - baseY) < 0.2f) return true;
+        return false;
     }
 
     /// <summary>True if a wall already stands at this height, in this place, running the same way.</summary>
@@ -599,6 +657,7 @@ public class BuildSystem : NetworkBehaviour
 
         var item = catalog.items[index];
         if (!item.buildable) { PlaceResultRpc(8); return; }
+        if (item.woodOnly && mat != BuildCatalog.PartMaterial.Wood) { PlaceResultRpc(8); return; }
         item.CostFor(mat, out int costWood, out int costStone, out int costHay);
         if (inventory == null || !inventory.CanAfford(costWood, costStone, costHay)) { PlaceResultRpc(1); return; }
 
@@ -671,7 +730,7 @@ public class BuildSystem : NetworkBehaviour
         if (menuOpen)
         {
             var listed = new List<int>();
-            for (int i = 0; i < catalog.items.Length; i++) if (catalog.items[i].buildable) listed.Add(i);
+            for (int i = 0; i < catalog.items.Length; i++) if (catalog.items[i].buildable && (!catalog.items[i].woodOnly || SelectedMaterial == BuildCatalog.PartMaterial.Wood)) listed.Add(i);   // a wood-only item (the ladder) shows on the WOOD tab only
 
             float w = 400f * scale, rowH = 62f * scale, pad = 12f * scale;
             float tabsH = 40f * scale;

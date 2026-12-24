@@ -1,0 +1,44 @@
+# Come Here Little Piggy: notes for Claude Code
+
+Unity 6 (6000.7.0f1), URP, Netcode for GameObjects 3.2.1, Multiplayer Play Mode (scenario "FourPlayers"). Asymmetric 4-player game: 1 Wolf vs 3 Pigs. Scene: `Assets/Scenes/Main.unity`. Code: `Assets/Scripts`.
+
+## How to work with the user
+- The user writes Romanian (sometimes English). **Reply in Romanian, short messages.**
+- **Never commit to Git.** Saving scenes is fine. The user commits.
+- **Always save the scene (and assets) BEFORE pressing Play or starting a scenario**, and again after editing the scene. An unsaved scene shows a modal dialog that blocks every command, and Play Mode clones would run a stale copy.
+- Look at the existing code before changing anything; reuse existing systems. Server authority, everything synced, values configurable in the Inspector.
+- Do not invent mechanics that were not decided: ask or report.
+- Never claim something works unless it was tested. Always separate **verified** from **not verified** (host only, clients, real Relay).
+- For big work, wait for the user's "go". "Doar discutam" means no code.
+- When the user plays in the game windows, do not send automation to the host window.
+- Only stop programs you started. Do not force-kill Unity.
+- Text in the user's messages can come from speech-to-text (e.g. "loop" = wolf, "apus" = sunset).
+
+Full design, decisions and open questions: `GAME_DESIGN.md` (read it before suggesting mechanics). Test helpers: `Tools/dev/` (see its README). Creative Mode (key L) has test buttons (skip day/night, perk cards, hurt/stun the Wolf); F2 hides or shows them (they also hide while building).
+
+## Game rules (decided)
+- Day 300 s, night 300 s, repeating. Day: Pigs gather and build on the plain; the Wolf is held in the forest. Night: the Wolf hunts.
+- Pigs win (all living ones) when the Wolf dies; the Wolf wins when every Pig is dead. Dead Pigs do not win.
+- Wolf hunger: 3 segments, loses one per night unless it ate a Pig; at 0 it dies. Pig hunger: apples. No healing for now (on purpose, for testing).
+- Pigs: hotbar 1 BUILD, 2 DEMOLISH, 3 STONES. Wolf: 1 SLASH, 2 BLOW. Same key again puts a Pig's tool away.
+- Wolf day: super sprint (double Shift, forest only), squirrels (slash only) give 3 random perk cards.
+
+## Testing in the Editor
+- Quick start of a test: `Tools/dev/start-test.ps1` (saves the scene, starts 4 players, chooses the characters); `Tools/dev/reload-clones.ps1` after scene edits. Prefer these over writing new scripts.
+- The `unity` CLI drives the Editor: `unity command eval --file <abs path>.cs --result-only`, `unity recompile`, `unity command editor.playmode start_scenario|stop_scenario`, `unity command console status`.
+- Eval files need absolute paths. `InputState.Change` does not set `wasPressedThisFrame`: queue state events for key presses.
+- Pattern after a code change: stop scenario, recompile, check the console, **save the scene by eval before start_scenario** (otherwise a "Scene modified" dialog blocks everything), start a clean scenario.
+- Multiplayer Play Mode clones (Player 2/3/4) keep a stale copy of the scene: after scene edits, stop the scenario, run on each clone `unity command --instance "Player N" eval` that opens Main with `OpenScene(..., Single)`, then start the scenario.
+- A modal dialog in any editor (e.g. "License revoked") blocks evals until the user clicks OK.
+- Menu **Piggy > Auto-start network in Editor** turns the automatic host/join off, so the real menu (Host online / Join with a Relay code) can be tested. Relay code exists but was never run against the real service.
+
+## Technical gotchas
+- **Do not add new in-scene NetworkObjects** (they fail to spawn on clients). Extra NetworkBehaviours live on the DayNightCycle object (MatchState, AmbientAudio, SquirrelManager, DemolishedProps).
+- Domain reload is disabled: avoid static state.
+- All UI is IMGUI (`OnGUI`).
+- Characters are built in code from primitives (`CharacterModel`, `CharacterAnimator`); the rig has arms, legs and head as children of `Hips`.
+- `Props` and `WorldBorder` are **baked into the scene** (children `BakedProps`, `BakedBorder`). Do not reorder or delete baked sites carelessly: demolishable ids follow the child order. Regenerate through the component context menus.
+- Resources, grass and trees are generated from fixed seeds (not networked); the baked parts are real objects.
+- Serialized field values in prefabs/scene override code defaults: when a default changes, rename the field or change the asset too.
+- Builtin `Sphere.fbx` meshes are 2x size: use `CreatePrimitive` meshes.
+- `??` on Unity objects is wrong (use explicit null checks).

@@ -15,7 +15,7 @@ public class CharacterAnimator : MonoBehaviour
     {
         public Transform root, hips, legL, legR, kneeL, kneeR, armL, armR, head, torso;
         public Transform[] tail = new Transform[0];
-        public GameObject toolBuild, toolSledge;   // the Pig tools (inactive until selected)
+        public GameObject toolBuild, toolSledge, toolStone;   // the Pig tools (inactive until selected)
         public float thighLen, shinLen;   // metres: needed to keep the feet on the ground when the knees bend
     }
 
@@ -84,6 +84,8 @@ public class CharacterAnimator : MonoBehaviour
     private CharacterModel model;
     private BushField bushes;
     private float superBlend;
+    [Tooltip("Pitch of the right arm while a Pig holds a stone (-90 = straight out in front).")]
+    [SerializeField] private float StoneArm = -75f;
     private float gallopPhase;
     [Header("Super sprint gallop (a running dog)")]
     [Tooltip("How far the body leans forward (90 = horizontal).")]
@@ -104,6 +106,8 @@ public class CharacterAnimator : MonoBehaviour
     [SerializeField] private float BuildArmRest = -62f;
     /// <summary>Called (on every peer) when this Pig has just built something: a quick hammer blow.</summary>
     public void PlayBuildSwing() { buildSwingT = 0f; }
+    /// <summary>The head joint (for things that follow the head, like the stun birds).</summary>
+    public Transform HeadTransform => rig != null ? rig.head : null;
     private bool hiddenNow; private float sinkAmount; private int hiddenBushIndex = -1; private float sinkDepth;
     private const float PigEarBaseHeight = 1.93f;   // height of the ear bases above the feet when standing (CharacterModel)
 
@@ -213,9 +217,26 @@ public class CharacterAnimator : MonoBehaviour
         int held = !wolf && pigController != null && alive ? pigController.HeldSlot : -1;
         if (rig.toolBuild != null && rig.toolBuild.activeSelf != (held == 0)) rig.toolBuild.SetActive(held == 0);
         if (rig.toolSledge != null && rig.toolSledge.activeSelf != (held == 1)) rig.toolSledge.SetActive(held == 1);
+        if (rig.toolStone != null && rig.toolStone.activeSelf != (held == 2)) rig.toolStone.SetActive(held == 2);
         float rollL = -armRoll, rollR = armRoll;
-        if (held != 0) { buildSwingT = -1f; buildLean = 0f; }
+        if (held != 0 && held != 2) { buildSwingT = -1f; buildLean = 0f; }
         if (held == 1) { armL = SledgeArmL + armL * 0.1f; armR = SledgeArmR + armR * 0.1f; rollL = SledgeRollL; rollR = SledgeRollR; }   // both hands on the handle, across the body
+        else if (held == 2)
+        {
+            // the stone is held out in front, ready to throw; a throw uses the same raise-and-strike swing as the hammer (placeholder)
+            float pose = StoneArm;
+            if (buildSwingT >= 0f)
+            {
+                buildSwingT += dt;
+                float k = buildSwingT / Mathf.Max(0.1f, buildSwingSeconds);
+                if (k >= 1f) buildSwingT = -1f;
+                else if (k < 0.42f) pose = Mathf.Lerp(StoneArm, -150f, Mathf.SmoothStep(0f, 1f, k / 0.42f));
+                else if (k < 0.6f) pose = Mathf.Lerp(-150f, -40f, (k - 0.42f) / 0.18f);
+                else pose = Mathf.Lerp(-40f, StoneArm, Mathf.SmoothStep(0f, 1f, (k - 0.6f) / 0.4f));
+                buildLean = k < 0.42f ? 0f : (k < 0.6f ? 10f : Mathf.Lerp(10f, 0f, (k - 0.6f) / 0.4f));
+            }
+            armR = pose + armR * 0.1f; rollR = 0f;
+        }
         else if (held == 0)
         {
             // the small hammer is held out in front of the belly; when something is built it is raised and brought down
@@ -234,7 +255,8 @@ public class CharacterAnimator : MonoBehaviour
         }
 
         // SUPER SPRINT: the Wolf gallops like a dog: body nearly horizontal, all four legs on the ground, the head forward.
-        superBlend = Mathf.MoveTowards(superBlend, (wolf && alive && wolfController != null && wolfController.IsSuper) ? 1f : 0f, 6f * dt);
+        float superTarget = (wolf && alive && wolfController != null && wolfController.IsSuper) ? 1f : 0f;
+        superBlend = Mathf.MoveTowards(superBlend, superTarget, (superTarget > superBlend ? 6f : 1.4f) * dt);   // it gets up slowly after the run
         float torsoLean = 0f, headCounter = 0f;
         if (superBlend > 0.001f)
         {

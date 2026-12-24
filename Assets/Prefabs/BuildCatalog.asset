@@ -155,9 +155,10 @@ MonoBehaviour:
       scale: {x: 3, y: 0.2, z: 3}
       material: 2
       solid: 1
-  - displayName: Wall with Opening
+  - displayName: Wall with Door
     kind: 1
     buildable: 1
+    hasDoor: 1
     wood: 0
     stone: 0
     hay: 0
@@ -189,6 +190,71 @@ MonoBehaviour:
       scale: {x: 1.2, y: 0.4, z: 0.2}
       material: 0
       solid: 1
+  - displayName: Ladder
+    kind: 4
+    buildable: 1
+    woodOnly: 1
+    wood: 4
+    stone: 0
+    hay: 0
+    maxHealth: 60
+    heightOffset: 0
+    allowOnOtherPieces: 1
+    hayStat:
+      cost: 0
+      health: 0
+    woodStat:
+      cost: 4
+      health: 60
+    stoneStat:
+      cost: 0
+      health: 0
+    parts:
+    - position: {x: -0.35, y: 1.375, z: 0}
+      euler: {x: 0, y: 0, z: 0}
+      scale: {x: 0.08, y: 2.75, z: 0.08}
+      material: 0
+      solid: 1
+    - position: {x: 0.35, y: 1.375, z: 0}
+      euler: {x: 0, y: 0, z: 0}
+      scale: {x: 0.08, y: 2.75, z: 0.08}
+      material: 0
+      solid: 1
+    - position: {x: 0, y: 0.3, z: 0}
+      euler: {x: 0, y: 0, z: 0}
+      scale: {x: 0.7, y: 0.07, z: 0.07}
+      material: 0
+      solid: 0
+    - position: {x: 0, y: 0.68, z: 0}
+      euler: {x: 0, y: 0, z: 0}
+      scale: {x: 0.7, y: 0.07, z: 0.07}
+      material: 0
+      solid: 0
+    - position: {x: 0, y: 1.06, z: 0}
+      euler: {x: 0, y: 0, z: 0}
+      scale: {x: 0.7, y: 0.07, z: 0.07}
+      material: 0
+      solid: 0
+    - position: {x: 0, y: 1.44, z: 0}
+      euler: {x: 0, y: 0, z: 0}
+      scale: {x: 0.7, y: 0.07, z: 0.07}
+      material: 0
+      solid: 0
+    - position: {x: 0, y: 1.82, z: 0}
+      euler: {x: 0, y: 0, z: 0}
+      scale: {x: 0.7, y: 0.07, z: 0.07}
+      material: 0
+      solid: 0
+    - position: {x: 0, y: 2.2, z: 0}
+      euler: {x: 0, y: 0, z: 0}
+      scale: {x: 0.7, y: 0.07, z: 0.07}
+      material: 0
+      solid: 0
+    - position: {x: 0, y: 2.58, z: 0}
+      euler: {x: 0, y: 0, z: 0}
+      scale: {x: 0.7, y: 0.07, z: 0.07}
+      material: 0
+      solid: 0
   woodMaterial: {fileID: 2100000, guid: 9d66fa0d3ce3c77449076a4eabac77be, type: 2}
   stoneMaterial: {fileID: 2100000, guid: aee5cc84443524347bd6b9842f528b06, type: 2}
   hayMaterial: {fileID: 2100000, guid: 2523269bd5876974a92b6dda455514d3, type: 2}

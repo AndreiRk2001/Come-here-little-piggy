@@ -14,6 +14,12 @@ using UnityEngine.InputSystem;
 /// </summary>
 public class PlayerInteractor : NetworkBehaviour
 {
+    [Tooltip("A door can be opened or closed from this far away, metres.")]
+    [SerializeField] private float doorRange = 3.5f;
+
+    private float nextDoorScan;
+    private readonly System.Collections.Generic.List<BuildingPiece> doors = new System.Collections.Generic.List<BuildingPiece>();
+
     private enum Kind : byte { None = 0, Repair = 1, Eat = 2, Destroy = 3, Prop = 4 }
 
     [Header("Look")]
@@ -163,11 +169,26 @@ public class PlayerInteractor : NetworkBehaviour
                 lookDistance = hit.distance;
                 if (lookPiece != null && lookPiece.ItemData == null) lookPiece = null;
                 if (lookApple != null && !lookApple.Landed) lookApple = null;
+                if (lookApple != null && !lookApple.Ripe) lookApple = null;   // an unripe apple that was knocked down cannot be eaten: no prompt
                 if (lookPiece == null && lookApple == null && DemolishSelected)
                 {
                     if (propField == null) propField = FindAnyObjectByType<PropField>();
                     if (propField != null && propField.TryGetProp(hit.collider, out int foundProp) && !propField.IsRemoved(foundProp)) lookProp = foundProp;   // scenery under the crosshair
                 }
+            }
+        }
+
+        // a doorway counts as "the door" even when the door is open (nothing there to hit) or you look at the empty middle of it
+        if (canLook && playerCamera != null && (lookPiece == null || !lookPiece.HasDoor))
+        {
+            if (Time.time >= nextDoorScan) { nextDoorScan = Time.time + 0.5f; doors.Clear(); foreach (var bp in FindObjectsByType<BuildingPiece>()) if (bp.IsSpawned && bp.HasDoor) doors.Add(bp); }
+            var doorRay = playerCamera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
+            foreach (var door in doors)
+            {
+                if (door == null || !door.IsSpawned || !door.RayThroughDoorway(doorRay, doorRange)) continue;
+                float d = Vector3.Distance(doorRay.origin, door.transform.position);
+                if (lookPiece != null && lookDistance < d - 0.6f) continue;   // something nearer is in the way
+                lookPiece = door; lookDistance = d; break;
             }
         }
 
@@ -212,6 +233,7 @@ public class PlayerInteractor : NetworkBehaviour
         if (canRepair && rPressed && !needRelease && Affordable(lookPiece)) Begin(Kind.Repair, repairId);
         else if (canDestroy && kPressed && !needRelease) Begin(Kind.Destroy, destroyId);
         else if (canProp && kPressed && !needRelease) Begin(Kind.Prop, propId);
+        else if (lookPiece != null && lookPiece.HasDoor && lookDistance <= doorRange && ePressed && !needRelease) { needRelease = true; lookPiece.RequestToggleDoor(); }   // E at a door: open or close it
         else if (lookBush >= 0 && !lookBushOccupied && ePressed && !needRelease) { needRelease = true; if (Pig() != null) Pig().RequestHide(lookBush); }   // E at a bush: hide
         else if (canEat && ePressed && !needRelease) Begin(Kind.Eat, eatId);
     }
@@ -352,6 +374,7 @@ public class PlayerInteractor : NetworkBehaviour
             if (!ok) color = new Color(1f, 0.45f, 0.45f);
         }
         else if (DemolishSelected && lookProp >= 0 && lookDistance <= destroyRange) prompt = "HOLD LEFT MOUSE TO DEMOLISH  (" + (propField != null ? propField.NameOf(lookProp) : "scenery") + ")";
+        else if (lookPiece != null && lookPiece.HasDoor && lookDistance <= doorRange) prompt = lookPiece.DoorIsOpen ? "PRESS E TO CLOSE THE DOOR" : "PRESS E TO OPEN THE DOOR";
         else if (lookBush >= 0) { prompt = lookBushOccupied ? "BUSH OCCUPIED" : "PRESS E TO HIDE"; if (lookBushOccupied) color = new Color(1f, 0.45f, 0.45f); }
         else if (lookApple != null && lookDistance <= eatRange) prompt = "HOLD E TO EAT";
         if (CanAct && DemolishSelected && CanDestroyTarget(lookPiece))

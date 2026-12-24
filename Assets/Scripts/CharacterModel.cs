@@ -201,6 +201,12 @@ public class CharacterModel : MonoBehaviour
         Part(rig.toolSledge.transform, "HeadCap", cylinder, steel, new Vector3(-0.27f, 1.33f, 0f), new Vector3(0.4f, 0.04f, 0.4f), new Vector3(0f, 0f, 90f));
         Part(rig.toolSledge.transform, "HeadCap2", cylinder, steel, new Vector3(0.27f, 1.33f, 0f), new Vector3(0.4f, 0.04f, 0.4f), new Vector3(0f, 0f, 90f));
         rig.toolSledge.SetActive(false);
+        // a stone in the right fist (slot 3), for everybody to see
+        var stoneMat = Tint(baseMaterial, new Color(0.5f, 0.52f, 0.58f));
+        rig.toolStone = new GameObject("StoneInHand") { hideFlags = HideFlags.DontSave };
+        rig.toolStone.transform.SetParent(rig.armR, false); rig.toolStone.transform.localPosition = new Vector3(0f, -0.66f, 0.14f);
+        Part(rig.toolStone.transform, "Stone", sphere, stoneMat, Vector3.zero, new Vector3(0.3f, 0.22f, 0.28f));
+        rig.toolStone.SetActive(false);
 
         // head: round, flat snout with two nostrils, small eyes, pointed ears
         rig.head = Pivot(hips, "Head", new Vector3(0f, 0.6f, 0.02f));

@@ -39,7 +39,7 @@ public class AppleTrees : NetworkBehaviour
     [Header("Fallen apples (server)")]
     [SerializeField] private GameObject fallenApplePrefab;
     [Tooltip("Random time between two apple drops (seconds): min, max. UNDEFINED IN THE DESIGN: placeholder.")]
-    [SerializeField] private Vector2 fallInterval = new Vector2(20f, 45f);
+    [SerializeField] private Vector2 fallIntervalSeconds = new Vector2(45f, 90f);   // rarer than before (was 20-45)
     [Tooltip("Never more than this many fallen apples on the whole map at once.")]
     [SerializeField] private int maxFallenApples = 5;
     [Tooltip("A fallen apple disappears after this many seconds.")]
@@ -106,7 +106,7 @@ public class AppleTrees : NetworkBehaviour
         if (IsServer)
         {
             growthStart.Value = NetworkManager.ServerTime.Time;
-            nextFallTime = Time.time + Random.Range(fallInterval.x, fallInterval.y);
+            nextFallTime = Time.time + Random.Range(fallIntervalSeconds.x, fallIntervalSeconds.y);
         }
         if (forest == null) forest = FindAnyObjectByType<ForestGenerator>();
         BuildTrees();
@@ -248,7 +248,7 @@ public class AppleTrees : NetworkBehaviour
         }
 
         if (Time.time < nextFallTime) return;
-        nextFallTime = Time.time + Random.Range(fallInterval.x, fallInterval.y);
+        nextFallTime = Time.time + Random.Range(fallIntervalSeconds.x, fallIntervalSeconds.y);
         ServerDropOne();
     }
 
@@ -264,7 +264,12 @@ public class AppleTrees : NetworkBehaviour
         for (int i = 0; i < slots.Count; i++) if (now >= slots[i].epoch && Ripeness(slots[i], now) >= 1f) candidates.Add(i);
         if (candidates.Count == 0) return false;
 
-        int slot = candidates[Random.Range(0, candidates.Count)];
+        SpawnFallen(candidates[Random.Range(0, candidates.Count)], now);
+        return true;
+    }
+
+    private void SpawnFallen(int slot, double now)
+    {
         var s = slots[slot];
         // it starts where it really hangs and falls with physics (FallenApple); no teleport to the ground
         var instance = Instantiate(fallenApplePrefab, s.worldPosition, Quaternion.identity);
@@ -272,6 +277,20 @@ public class AppleTrees : NetworkBehaviour
         apple.ServerInit(slot, Ripeness(s, now));
         instance.GetComponent<NetworkObject>().Spawn();
         fallen.Add(apple);
-        return true;
+    }
+
+    /// <summary>Server only: a stone touches a hanging apple (ripe or not): it falls. Returns true if one fell.</summary>
+    public bool ServerKnockDown(Vector3 point, float radius)
+    {
+        if (!IsServer || !built || fallenApplePrefab == null) return false;
+        double now = NetworkManager.ServerTime.Time;
+        for (int i = 0; i < slots.Count; i++)
+        {
+            if (now < slots[i].epoch) continue;   // nothing hangs here now
+            if (Vector3.Distance(point, slots[i].worldPosition) > radius + appleDiameter * 0.6f) continue;
+            SpawnFallen(i, now);
+            return true;
+        }
+        return false;
     }
 }

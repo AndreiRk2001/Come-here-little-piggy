@@ -47,6 +47,7 @@ public class BuildingPiece : NetworkBehaviour
     private readonly NetworkVariable<ulong> builder = new NetworkVariable<ulong>(ulong.MaxValue);
     private readonly NetworkVariable<int> hitSerial = new NetworkVariable<int>(0);
     private readonly NetworkVariable<double> placedAt = new NetworkVariable<double>(0d);
+    private readonly NetworkVariable<double> blowTintUntil = new NetworkVariable<double>(0d);   // the Wolf's breath is hitting this piece: a gentle tone change, no white flash
     private readonly NetworkVariable<double> collapseStart = new NetworkVariable<double>(0d);   // 0 = standing
     private readonly NetworkVariable<double> landedAt = new NetworkVariable<double>(0d);        // 0 = still falling
 
@@ -115,6 +116,8 @@ public class BuildingPiece : NetworkBehaviour
 
         if (catalog == null || item.Value < 0 || item.Value >= catalog.items.Length) return;
         catalog.Build(catalog.items[item.Value], transform, true, null, PieceMaterial);
+        if (catalog.items[item.Value].hasDoor) BuildDoor();
+        if (catalog.items[item.Value].kind == BuildCatalog.PieceKind.Ladder) BuildLadderZone();
 
         // A Foundation flattens the grass under it. Every peer does this itself when the piece appears (also for a
         // player who joins later), with the same box, so the cleared patch is identical everywhere.
@@ -127,6 +130,8 @@ public class BuildingPiece : NetworkBehaviour
                 BuildCatalog.LocalBounds(data, out Vector3 lc, out Vector3 ls);
                 grass.ClearArea(transform.position + transform.rotation * lc, new Vector3(ls.x * 0.5f, ls.y * 0.5f + 0.5f, ls.z * 0.5f), transform.rotation);
             }
+            var bushField = FindAnyObjectByType<BushField>();
+            if (bushField != null) { BuildCatalog.LocalBounds(data, out Vector3 blc, out Vector3 bls); bushField.RemoveInBox(transform.position + transform.rotation * blc, new Vector3(bls.x * 0.5f, 2f, bls.z * 0.5f), transform.rotation); }   // no bush grows through a foundation
             var props = FindAnyObjectByType<PropField>();
             if (props != null) { BuildCatalog.LocalBounds(data, out Vector3 flc, out Vector3 fls); props.ClearFlowers(transform.position + transform.rotation * flc, new Vector3(fls.x * 0.5f, fls.y * 0.5f + 0.5f, fls.z * 0.5f), transform.rotation); }
         }
@@ -150,12 +155,13 @@ public class BuildingPiece : NetworkBehaviour
     // ------------------------------------------------------------------ server: damage, repair, removal
 
     /// <summary>Server only. Removes hit points and makes every peer flash the piece. At 0 HP the piece is destroyed.</summary>
-    public int ServerDamage(int amount)
+    public int ServerDamage(int amount, bool quiet = false)
     {
         if (!IsServer || !IsSpawned || amount <= 0 || hp.Value <= 0 || Collapsing) return 0;   // a falling piece is already lost
         int before = hp.Value;
         hp.Value = Mathf.Max(0, before - amount);
-        hitSerial.Value++;
+        if (!quiet) hitSerial.Value++;   // a quiet hit (the Wolf's breath) does not flash the piece, it only tints it for a moment
+        else blowTintUntil.Value = NetworkManager.ServerTime.Time + 0.35;
         if (hp.Value <= 0) ServerRemove();
         return before - hp.Value;
     }
@@ -243,6 +249,22 @@ public class BuildingPiece : NetworkBehaviour
                 }
                 return false;
 
+            case BuildCatalog.PieceKind.Ladder:
+                // a ladder leans on a wall: a wall within reach of its face, standing at the same height
+                foreach (var o in all)
+                {
+                    if (o == this || o.Collapsing || o.Kind != BuildCatalog.PieceKind.Wall) continue;
+                    if (pos.y < o.transform.position.y - 0.2f || pos.y > o.transform.position.y + 2.7f) continue;   // the wall must be next to the ladder (its height range)
+                    var local = Quaternion.Inverse(Quaternion.Euler(0f, o.transform.eulerAngles.y, 0f)) * (pos - o.transform.position);
+                    if (Mathf.Abs(local.x) <= 1.3f && Mathf.Abs(local.z) <= 0.9f) return true;
+                }
+                foreach (var o in all)   // or the ladder right below it
+                {
+                    if (o == this || o.Collapsing || o.Kind != BuildCatalog.PieceKind.Ladder) continue;
+                    if (Mathf.Abs(o.transform.position.y + LadderZone.Height - pos.y) < 0.2f && new Vector2(o.transform.position.x - pos.x, o.transform.position.z - pos.z).magnitude < 0.3f) return true;
+                }
+                return false;
+
             case BuildCatalog.PieceKind.Roof:
             {
                 // a Roof rests on at least one Wall whose top is under it
@@ -323,9 +345,106 @@ public class BuildingPiece : NetworkBehaviour
         flashing = true;
     }
 
+    // ------------------------------------------------------------------ the door (a wall with a doorway) and the ladder
+
+    private readonly NetworkVariable<bool> doorOpen = new NetworkVariable<bool>(false);
+    private Transform doorPivot;
+    private BoxCollider doorCollider;
+    private float doorAngle;
+    private const float DoorWidth = 1.2f, DoorHeight = 2.1f, DoorThickness = 0.1f, DoorOpenDegrees = 100f;
+
+    public bool HasDoor => ItemData != null && ItemData.hasDoor;
+    public bool DoorIsOpen => doorOpen.Value;
+
+    private void BuildDoor()
+    {
+        // the door leaf hangs on its left edge of the doorway and swings open; made of the same material as the piece
+        doorPivot = new GameObject("DoorHinge") { hideFlags = HideFlags.DontSave }.transform;
+        doorPivot.SetParent(transform, false);
+        doorPivot.localPosition = new Vector3(-DoorWidth * 0.5f, 0f, 0f);
+        var leaf = new GameObject("DoorLeaf") { hideFlags = HideFlags.DontSave };
+        leaf.transform.SetParent(doorPivot, false);
+        leaf.transform.localPosition = new Vector3(DoorWidth * 0.5f, DoorHeight * 0.5f, 0f);
+        leaf.transform.localScale = new Vector3(DoorWidth - 0.02f, DoorHeight, DoorThickness);
+        leaf.AddComponent<MeshFilter>().sharedMesh = Resources.GetBuiltinResource<Mesh>("Cube.fbx");
+        var mr = leaf.AddComponent<MeshRenderer>();
+        mr.sharedMaterial = catalog.MaterialFor(PieceMaterial);
+        doorCollider = leaf.AddComponent<BoxCollider>();
+    }
+
+    private void BuildLadderZone()
+    {
+        // a trigger in front of the ladder: a Pig inside it can climb (FirstPersonController)
+        var zone = new GameObject("LadderZone") { hideFlags = HideFlags.DontSave };
+        zone.transform.SetParent(transform, false);
+        zone.AddComponent<LadderZone>();
+        var box = zone.AddComponent<BoxCollider>();
+        box.isTrigger = true;
+        box.center = new Vector3(0f, 1.6f, 0.55f); box.size = new Vector3(0.9f, 3.2f, 0.9f);
+    }
+
+    /// <summary>Does this ray pass through the doorway of this piece (open or closed)? So the door can be worked by looking at the opening.</summary>
+    public bool RayThroughDoorway(Ray ray, float maxDistance)
+    {
+        if (!HasDoor) return false;
+        var plane = new Plane(transform.forward, transform.position);
+        if (!plane.Raycast(ray, out float enter) || enter > maxDistance) return false;
+        var local = transform.InverseTransformPoint(ray.GetPoint(enter));
+        return Mathf.Abs(local.x) <= DoorWidth * 0.5f + 0.1f && local.y >= -0.1f && local.y <= DoorHeight + 0.1f;
+    }
+
+    /// <summary>A Pig asks to open or close the door (the server checks it).</summary>
+    public void RequestToggleDoor() { if (IsSpawned && HasDoor) ToggleDoorRpc(); }
+
+    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
+    private void ToggleDoorRpc(RpcParams rpcParams = default)
+    {
+        if (Collapsing || !HasDoor) return;
+        if (!NetworkManager.ConnectedClients.TryGetValue(rpcParams.Receive.SenderClientId, out var client) || client.PlayerObject == null) return;
+        var player = client.PlayerObject;
+        if (player.TryGetComponent(out WolfController wolf) && wolf.IsActiveWolf) return;       // the Wolf cannot work a door: it breaks it
+        if (player.TryGetComponent(out Health health) && !health.IsAlive) return;
+        if (Vector3.Distance(player.transform.position, transform.position) > 6f) return;        // far too far away
+        doorOpen.Value = !doorOpen.Value;
+    }
+
+    private MeshRenderer[] tintRenderers; private Color[] tintBase; private bool tintOn; private MaterialPropertyBlock tintBlock;
+
+    /// <summary>While the breath hits the piece it shows the same colour in a slightly darker, pulsing tone (instead of a bright flash).</summary>
+    private void UpdateBlowTint()
+    {
+        bool want = !Collapsing && !flashing && NetworkManager != null && NetworkManager.ServerTime.Time < blowTintUntil.Value;
+        if (!want && !tintOn) return;
+        if (tintRenderers == null)
+        {
+            tintRenderers = GetComponentsInChildren<MeshRenderer>();
+            tintBase = new Color[tintRenderers.Length];
+            for (int i = 0; i < tintRenderers.Length; i++) tintBase[i] = tintRenderers[i].sharedMaterial != null && tintRenderers[i].sharedMaterial.HasProperty("_BaseColor") ? tintRenderers[i].sharedMaterial.GetColor("_BaseColor") : Color.white;
+            tintBlock = new MaterialPropertyBlock();
+        }
+        float tone = want ? 0.7f + 0.08f * Mathf.Sin(Time.time * 18f) : 1f;
+        for (int i = 0; i < tintRenderers.Length; i++)
+        {
+            if (tintRenderers[i] == null) continue;
+            if (want) { tintRenderers[i].GetPropertyBlock(tintBlock); tintBlock.SetColor("_BaseColor", new Color(tintBase[i].r * tone, tintBase[i].g * tone, tintBase[i].b * tone, tintBase[i].a)); tintRenderers[i].SetPropertyBlock(tintBlock); }
+            else tintRenderers[i].SetPropertyBlock(null);
+        }
+        tintOn = want;
+    }
+
+    private void UpdateDoor()
+    {
+        if (doorPivot == null) return;
+        doorAngle = Mathf.MoveTowards(doorAngle, doorOpen.Value ? DoorOpenDegrees : 0f, 280f * Time.deltaTime);
+        doorPivot.localRotation = Quaternion.Euler(0f, -doorAngle, 0f);
+        if (doorCollider != null) doorCollider.enabled = doorAngle < 12f;   // an open door lets everybody through
+    }
+
     private void Update()
     {
         if (!IsSpawned) return;
+        UpdateDoor();
+        UpdateBlowTint();
 
         if (Collapsing)
         {

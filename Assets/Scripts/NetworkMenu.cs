@@ -46,7 +46,8 @@ public class NetworkMenu : MonoBehaviour
 
 #if UNITY_EDITOR
         // not when the scene was reloaded for a new match: the session is already running
-        if (autoStartInEditor && !nm.IsListening) StartCoroutine(AutoStart(nm));
+        // Piggy > "Auto-start network in Editor" can be switched off to test the real menu (host online / join code) with Unity Relay
+        if (autoStartInEditor && UnityEditor.EditorPrefs.GetBool("Piggy.AutoStartNetwork", true) && !nm.IsListening) StartCoroutine(AutoStart(nm));
 #endif
     }
 

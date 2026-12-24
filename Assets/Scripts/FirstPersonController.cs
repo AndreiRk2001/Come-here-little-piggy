@@ -69,13 +69,25 @@ public class FirstPersonController : NetworkBehaviour
     [SerializeField] private int stoneCost = 3;
     [Tooltip("Seconds between two throws of the same Pig.")]
     [SerializeField] private float throwCooldown = 5f;
-    [Tooltip("Start speed of a thrown stone, m/s. With the gravity below a far target needs an aim above it.")]
-    [SerializeField] private float throwSpeed = 22f;
+    [Tooltip("Hold the left mouse button to throw farther: the start speed goes from the minimum (a quick click) to the maximum (held for throwChargeSeconds), m/s.")]
+    [SerializeField] private float throwSpeedWeakest = 16f;
+    [SerializeField] private float throwSpeedMax = 30f;
+    [SerializeField] private float throwChargeSeconds = 1f;
+    [Tooltip("While aiming (zoom held or the throw charging) the Pig moves at this share of its speed (0.65 = -35%).")]
+    [SerializeField, Range(0.2f, 1f)] private float aimSpeedFactor = 0.65f;
+    [SerializeField] private float stoneStunSeconds = 0.5f;
+    [Tooltip("The stun only comes from a (nearly) full throw: this share of the full charge or more.")]
+    [SerializeField, Range(0.5f, 1f)] private float stunMinCharge = 0.9f;
     [SerializeField] private float stoneGravity = 14f;
     [SerializeField] private int stoneDamage = 5;
     [Tooltip("The Wolf is slowed to this share of its speed (0.6 = -40%) for slowSeconds.")]
     [SerializeField] private float stoneSlowFactor = 0.6f;
     [SerializeField] private float stoneSlowSeconds = 1f;
+    [Header("Ladder")]
+    [SerializeField] private float climbSpeed = 3f;
+    private bool climbing;
+    public bool IsClimbing => climbing;
+
     [Header("Zoom (hold the right mouse button with the stones)")]
     [SerializeField, Range(0.3f, 1f)] private float zoomFovFactor = 0.6f;
     [SerializeField, Range(0.2f, 1f)] private float zoomLookFactor = 0.6f;
@@ -84,6 +96,9 @@ public class FirstPersonController : NetworkBehaviour
 
     /// <summary>Owner: the right mouse button zoom is held (set by the Hotbar).</summary>
     public bool ZoomHeld { get; set; }
+    /// <summary>Owner: the throw is being charged (set by the Hotbar).</summary>
+    public bool ThrowCharging { get; set; }
+    public float ThrowChargeSeconds => throwChargeSeconds;
     public int StoneCost => stoneCost;
     public float ThrowCooldown => throwCooldown;
     private Vector3 pushVelocity;
@@ -251,28 +266,62 @@ public class FirstPersonController : NetworkBehaviour
 
     public bool IsHiding => IsSpawned && hiddenBush.Value >= 0;
 
+    /// <summary>World height of the soles of the feet (the transform is at the middle of the body).</summary>
+    private float FeetY => transform.position.y + controller.center.y - controller.height * 0.5f;
+
+    private LadderZone ignoredLadder;
+    /// <summary>While near a ladder this Pig walks through its rails (so it can climb and step off at the top).</summary>
+    private void SetIgnoredLadder(LadderZone ladder)
+    {
+        if (ladder == ignoredLadder) return;
+        if (ignoredLadder != null) foreach (var c in ignoredLadder.Rails) if (c != null) Physics.IgnoreCollision(controller, c, false);
+        ignoredLadder = ladder;
+        if (ladder != null) foreach (var c in ladder.Rails) if (c != null) Physics.IgnoreCollision(controller, c, true);
+    }
+
+    private LadderZone FindLadder()
+    {
+        // the middle of the body must be inside the zone (a short way in front of the ladder); with two ladders one above the other the higher one wins, so the climb goes on
+        LadderZone best = null;
+        foreach (var c in Physics.OverlapSphere(new Vector3(transform.position.x, FeetY + 0.6f, transform.position.z), 0.1f, ~0, QueryTriggerInteraction.Collide))
+            if (c.isTrigger && c.TryGetComponent(out LadderZone zone) && (best == null || zone.TopY > best.TopY)) best = zone;
+        return best;
+    }
+
     // ---- throwing stones (slot 3): the owner asks, the server checks the cost, the cooldown and the aim, then every peer shows the same flight
-    public void RequestThrow(Vector3 origin, Vector3 direction) { if (IsOwner) ThrowRpc(origin, direction); }
+    public void RequestThrow(Vector3 origin, Vector3 direction, float charge01) { if (IsOwner) ThrowRpc(origin, direction, Mathf.Clamp01(charge01)); }
 
     [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
-    private void ThrowRpc(Vector3 origin, Vector3 direction)
+    private void ThrowRpc(Vector3 origin, Vector3 direction, float charge01)
     {
-        if (!enabled || (character != null && !character.HasChosen) || (health != null && !health.IsAlive) || IsHiding) return;
-        if (netHeldSlot.Value != 2) return;                                  // the stones must be in the hand
-        if (Time.time - lastThrowServer < throwCooldown - 0.25f) return;     // a little tolerance for network jitter
-        if (float.IsNaN(direction.x) || float.IsNaN(origin.x) || direction.sqrMagnitude < 0.25f) return;
+        // (the reason a throw is refused is logged, so "it was not thrown" can be explained)
+        string why = null;
+        if (!enabled || (character != null && !character.HasChosen) || (health != null && !health.IsAlive) || IsHiding) why = "not in play or hiding";
+        else if (netHeldSlot.Value != 2) why = "stones not in hand (slot " + netHeldSlot.Value + ")";
+        else if (Time.time - lastThrowServer < throwCooldown - 0.25f) why = "cooldown";   // a little tolerance for network jitter
+        else if (float.IsNaN(direction.x) || float.IsNaN(origin.x) || direction.sqrMagnitude < 0.25f) why = "bad aim";
+        if (why != null) { Debug.LogWarning("Stone throw refused by the server: " + why); ThrowRefusedRpc(why); return; }
         direction.Normalize();
-        Vector3 chest = transform.position + Vector3.up * 1.4f;
+        Vector3 chest = transform.position + Vector3.up * 0.4f;   // the transform is the middle of the body
         if ((origin - chest).magnitude > 3f) origin = chest + direction * 0.6f;   // implausible: start from where the server sees the Pig
-        if (!TryGetComponent(out Inventory inventory) || !inventory.ServerTrySpend(0, stoneCost, 0)) return;   // 3 stones, all gone even if it misses
+        if (!TryGetComponent(out Inventory inventory) || !inventory.ServerTrySpend(0, stoneCost, 0)) { Debug.LogWarning("Stone throw refused by the server: not enough stones"); ThrowRefusedRpc("not enough stones"); return; }   // 3 stones, all gone even if it misses
         lastThrowServer = Time.time;
-        StoneThrownRpc(origin, direction * throwSpeed);
+        StoneThrownRpc(origin, direction * Mathf.Lerp(throwSpeedWeakest, throwSpeedMax, Mathf.Clamp01(charge01)), charge01 >= stunMinCharge);
+    }
+
+    /// <summary>The server did not throw: tell the thrower why (on screen and in its console).</summary>
+    [Rpc(SendTo.Owner)]
+    private void ThrowRefusedRpc(string why)
+    {
+        Debug.LogWarning("Stone throw refused: " + why);
+        if (TryGetComponent(out Hotbar bar)) bar.ThrowRefused(why);
     }
 
     [Rpc(SendTo.Everyone)]
-    private void StoneThrownRpc(Vector3 origin, Vector3 velocity)
+    private void StoneThrownRpc(Vector3 origin, Vector3 velocity, bool full)
     {
-        StoneProjectile.Launch(origin, velocity, stoneGravity, IsServer, OwnerClientId, stoneDamage, stoneSlowSeconds, stoneSlowFactor);
+        if (TryGetComponent(out CharacterAnimator thrower)) thrower.PlayBuildSwing();   // placeholder throw animation: the same arm swing as a hammer blow
+        StoneProjectile.Launch(origin, velocity, stoneGravity, IsServer, OwnerClientId, stoneDamage, stoneSlowSeconds, stoneSlowFactor, full ? stoneStunSeconds : 0f);
     }
 
     /// <summary>Server: pushes this Pig sideways/away (a horizontal velocity that fades out). No damage, no ragdoll.</summary>
@@ -295,6 +344,7 @@ public class FirstPersonController : NetworkBehaviour
     {
         var field = Bushes;
         if (field == null || bushIndex < 0 || bushIndex >= field.BushCount) return;
+        if (field.IsRemoved(bushIndex)) return;   // blown away
         if (!enabled || health == null || !health.IsAlive || character == null || !character.HasChosen || hiddenBush.Value >= 0) return;
         var centre = field.Centres[bushIndex];
         if (Vector2.Distance(new Vector2(transform.position.x, transform.position.z), centre) > field.InteractDistance + 5f) return;   // too far (the preview used the camera ray; this is a loose server check)
@@ -305,6 +355,9 @@ public class FirstPersonController : NetworkBehaviour
 
     [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
     private void LeaveBushRpc() { hiddenBush.Value = -1; }
+
+    /// <summary>Server: the Wolf's breath throws this Pig out of its bush.</summary>
+    public void ServerForceLeaveBush() { if (IsServer) hiddenBush.Value = -1; }
 
     private void OnHiddenChanged(int previous, int current)
     {
@@ -347,6 +400,26 @@ public class FirstPersonController : NetworkBehaviour
             return;
         }
 
+        // LADDER: next to a ladder (inside its zone) W climbs up and S climbs down; at the top W steps onto the roof; Space lets go
+        var ladder = FindLadder();
+        SetIgnoredLadder(ladder);
+        if (ladder == null) climbing = false;
+        else
+        {
+            bool up = input.y > 0.1f, down = input.y < -0.1f;
+            if (!climbing && up) climbing = true;
+            if (climbing && jumpPressed) { climbing = false; verticalVelocity = 3f; }
+            else if (climbing)
+            {
+                Vector3 move = Vector3.up * (up ? climbSpeed : down ? -climbSpeed : 0f);
+                if (up && FeetY >= ladder.TopY - 0.12f) move += -ladder.Forward * 2.5f;   // over the top and onto the roof
+                verticalVelocity = 0f;
+                controller.Move(move * Time.deltaTime);
+                if (down && controller.isGrounded) climbing = false;
+                return;
+            }
+        }
+
         // Crouch (hold). Sync to other players only when it changes.
         if (netCrouching.Value != crouchHeld)
             netCrouching.Value = crouchHeld;
@@ -357,6 +430,7 @@ public class FirstPersonController : NetworkBehaviour
         float speed = walkSpeed;
         if (crouching) speed *= crouchSpeedMultiplier;
         else if (sprinting) speed *= sprintMultiplier;
+        if (ZoomHeld || ThrowCharging) speed *= aimSpeedFactor;   // aiming slows the Pig down
 
         // FOV widens while sprinting.
         if (playerCamera != null)
