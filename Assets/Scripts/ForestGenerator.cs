@@ -479,34 +479,69 @@ public class ForestGenerator : MonoBehaviour
 
     // ------------------------------------------------------------------ rendering
 
+    [Header("Performance")]
+    [Tooltip("Trees farther than this from the camera are not drawn (metres). Lower = faster on weak PCs.")]
+    [SerializeField] private float treeDrawDistance = 130f;
+    [Tooltip("Trees outside the view but this close still cast their shadow into it (metres). Match the shadow distance.")]
+    [SerializeField] private float treeShadowDistance = 62f;
+    [Tooltip("Trees are about this big (a sphere around the trunk, metres): used to decide whether one is in view.")]
+    [SerializeField] private float treeCullRadius = 8f;
+    public float TreeDrawDistance { get => treeDrawDistance; set => treeDrawDistance = Mathf.Max(20f, value); }
+    public float TreeShadowDistance { get => treeShadowDistance; set => treeShadowDistance = Mathf.Max(0f, value); }
+
+    private readonly Plane[] frustum = new Plane[6];
+    private Matrix4x4[] visibleScratch = new Matrix4x4[0], shadowScratch = new Matrix4x4[0];
+
     private void OnBeginCameraRendering(ScriptableRenderContext context, Camera cam)
     {
         if (!generated) return;
         if (cam.cameraType != CameraType.Game && cam.cameraType != CameraType.SceneView) return;
 
-        var bounds = new Bounds(transform.position + new Vector3(0f, 14f, 0f), new Vector3(halfExtent * 2f + 20f, 50f, halfExtent * 2f + 20f));
+        // Per-instance culling: only the trees in view (and within the draw distance) are drawn normally; trees out of view but near
+        // enough to throw a shadow into the view are drawn for their shadow only; everything else is skipped. (Instanced calls are
+        // not culled by Unity, so this has to be done here.)
+        GeometryUtility.CalculateFrustumPlanes(cam, frustum);
+        Vector3 eye = cam.transform.position;
+        float drawSqr = treeDrawDistance * treeDrawDistance, shadowSqr = treeShadowDistance * treeShadowDistance;
+        var bounds = new Bounds(eye, new Vector3(treeDrawDistance * 2f, 60f, treeDrawDistance * 2f));
         foreach (var batch in batches)
         {
             if (batch == null || batch.mesh == null || batch.matrices.Length == 0) continue;
+            int total = batch.matrices.Length;
+            if (visibleScratch.Length < total) { visibleScratch = new Matrix4x4[total]; shadowScratch = new Matrix4x4[total]; }
+            int visibleCount = 0, shadowCount = 0;
+            for (int i = 0; i < total; i++)
+            {
+                var m = batch.matrices[i];
+                var p = new Vector3(m.m03, m.m13 + 5f, m.m23);
+                float dx = p.x - eye.x, dz = p.z - eye.z, d2 = dx * dx + dz * dz;
+                if (d2 > drawSqr) continue;
+                bool inView = true;
+                for (int k = 0; k < 6; k++) { var pl = frustum[k]; if (pl.normal.x * p.x + pl.normal.y * p.y + pl.normal.z * p.z + pl.distance < -treeCullRadius) { inView = false; break; } }
+                if (inView) visibleScratch[visibleCount++] = m;
+                else if (d2 <= shadowSqr) shadowScratch[shadowCount++] = m;
+            }
             for (int s = 0; s < batch.materials.Length; s++)
-                Draw(batch.mesh, s, batch.materials[s], batch.matrices, cam, bounds);
+            {
+                Draw(batch.mesh, s, batch.materials[s], visibleScratch, visibleCount, cam, bounds, ShadowCastingMode.On);
+                Draw(batch.mesh, s, batch.materials[s], shadowScratch, shadowCount, cam, bounds, ShadowCastingMode.ShadowsOnly);
+            }
         }
     }
 
-    private void Draw(Mesh mesh, int submesh, Material material, Matrix4x4[] instanceData, Camera cam, Bounds bounds)
+    private void Draw(Mesh mesh, int submesh, Material material, Matrix4x4[] instanceData, int count, Camera cam, Bounds bounds, ShadowCastingMode mode)
     {
-        if (material == null) return;
+        if (material == null || count <= 0) return;
 
         var rp = new RenderParams(material)
         {
             camera = cam,                       // only this camera, otherwise every camera would draw it again
             layer = gameObject.layer,
-            shadowCastingMode = ShadowCastingMode.On,
+            shadowCastingMode = mode,
             receiveShadows = true,
             worldBounds = bounds
         };
 
-        int count = instanceData.Length;
         for (int start = 0; start < count; start += MaxInstancesPerCall)
             Graphics.RenderMeshInstanced(rp, mesh, submesh, instanceData, Mathf.Min(MaxInstancesPerCall, count - start), start);
     }

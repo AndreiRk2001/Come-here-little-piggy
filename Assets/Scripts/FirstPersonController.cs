@@ -84,6 +84,7 @@ public class FirstPersonController : NetworkBehaviour
     [SerializeField] private float stoneSlowFactor = 0.6f;
     [SerializeField] private float stoneSlowSeconds = 1f;
     [Header("Ladder")]
+    [SerializeField] private float climbSideSpeed = 1.6f;
     [SerializeField] private float climbSpeed = 3f;
     private bool climbing;
     public bool IsClimbing => climbing;
@@ -99,9 +100,15 @@ public class FirstPersonController : NetworkBehaviour
     /// <summary>Owner: the throw is being charged (set by the Hotbar).</summary>
     public bool ThrowCharging { get; set; }
     public float ThrowChargeSeconds => throwChargeSeconds;
+    public float StoneGravity => stoneGravity;
+    /// <summary>The start speed of a stone thrown with this charge (0..1): the same numbers the server uses.</summary>
+    public float ThrowSpeedFor(float charge01) => Mathf.Lerp(throwSpeedWeakest, throwSpeedMax, Mathf.Clamp01(charge01));
     public int StoneCost => stoneCost;
     public float ThrowCooldown => throwCooldown;
     private Vector3 pushVelocity;
+    private Vector3 pushTarget; private float pushTargetUntil;
+    [Tooltip("How fast the gentle push builds up, m/s per second.")]
+    [SerializeField] private float pushRampPerSecond = 1.5f;
     private float lastThrowServer = -99f;
     private GameObject lobbyCamera;
     private bool isLocalPlayer;
@@ -209,6 +216,7 @@ public class FirstPersonController : NetworkBehaviour
         // a Pig that dies (or loses its character) stops hiding
         if (IsServer && IsSpawned && hiddenBush.Value >= 0 && (health == null || !health.IsAlive || character == null || !character.HasChosen)) hiddenBush.Value = -1;
         UpdateCrouchVisuals(); // runs for every player so remote crouching is visible
+        if (IsSpawned) UpdateFurVisibility();
 
         if (!isLocalPlayer || !CanControl) return;
 
@@ -266,6 +274,35 @@ public class FirstPersonController : NetworkBehaviour
 
     public bool IsHiding => IsSpawned && hiddenBush.Value >= 0;
 
+    // ---- the wolf fur (cave): worn for a while; the Wolf sees its wearer only from close
+    private readonly NetworkVariable<double> furUntil = new NetworkVariable<double>(0d);
+    private readonly NetworkVariable<bool> hasPickaxe = new NetworkVariable<bool>(false);
+    [Tooltip("The Wolf can see a Pig that wears the fur only from this close, metres.")]
+    [SerializeField] private float furSeeDistance = 2f;
+    public bool FurActive => IsSpawned && NetworkManager != null && NetworkManager.ServerTime.Time < furUntil.Value;
+    public float FurRemaining => FurActive ? (float)(furUntil.Value - NetworkManager.ServerTime.Time) : 0f;
+    public bool HasPickaxe => IsSpawned && hasPickaxe.Value;
+    public void ServerGiveFur(float seconds) { if (IsServer) furUntil.Value = NetworkManager.ServerTime.Time + seconds; }
+    public void ServerGivePickaxe() { if (IsServer) hasPickaxe.Value = true; }
+
+    private Renderer[] furRenderers; private bool furHidden;
+
+    /// <summary>On the Wolf's screen a Pig in the fur disappears unless it is close.</summary>
+    private void UpdateFurVisibility()
+    {
+        bool hide = false;
+        if (FurActive && NetworkManager.LocalClient != null && NetworkManager.LocalClient.PlayerObject != null)
+        {
+            var local = NetworkManager.LocalClient.PlayerObject;
+            if (local != gameObject && local.TryGetComponent(out WolfController wolf) && wolf.IsActiveWolf)
+                hide = Vector3.Distance(local.transform.position, transform.position) > furSeeDistance;
+        }
+        if (hide == furHidden) return;
+        furHidden = hide;
+        if (furRenderers == null || hide) furRenderers = GetComponentsInChildren<Renderer>(true);
+        foreach (var r in furRenderers) if (r != null) r.enabled = !hide;
+    }
+
     /// <summary>World height of the soles of the feet (the transform is at the middle of the body).</summary>
     private float FeetY => transform.position.y + controller.center.y - controller.height * 0.5f;
 
@@ -297,7 +334,6 @@ public class FirstPersonController : NetworkBehaviour
         // (the reason a throw is refused is logged, so "it was not thrown" can be explained)
         string why = null;
         if (!enabled || (character != null && !character.HasChosen) || (health != null && !health.IsAlive) || IsHiding) why = "not in play or hiding";
-        else if (netHeldSlot.Value != 2) why = "stones not in hand (slot " + netHeldSlot.Value + ")";
         else if (Time.time - lastThrowServer < throwCooldown - 0.25f) why = "cooldown";   // a little tolerance for network jitter
         else if (float.IsNaN(direction.x) || float.IsNaN(origin.x) || direction.sqrMagnitude < 0.25f) why = "bad aim";
         if (why != null) { Debug.LogWarning("Stone throw refused by the server: " + why); ThrowRefusedRpc(why); return; }
@@ -326,6 +362,12 @@ public class FirstPersonController : NetworkBehaviour
 
     /// <summary>Server: pushes this Pig sideways/away (a horizontal velocity that fades out). No damage, no ragdoll.</summary>
     public void ServerPush(Vector3 velocity) { if (IsServer) PushRpc(velocity); }
+
+    /// <summary>Server: the breath keeps drifting this Pig towards "velocity" (m/s) for a moment: a gentle, gradual push.</summary>
+    public void ServerPushTarget(Vector3 velocity) { if (IsServer) PushTargetRpc(velocity); }
+
+    [Rpc(SendTo.Owner)]
+    private void PushTargetRpc(Vector3 velocity) { velocity.y = 0f; pushTarget = velocity; pushTargetUntil = Time.time + 0.35f; }
 
     [Rpc(SendTo.Owner)]
     private void PushRpc(Vector3 velocity)
@@ -413,6 +455,13 @@ public class FirstPersonController : NetworkBehaviour
             {
                 Vector3 move = Vector3.up * (up ? climbSpeed : down ? -climbSpeed : 0f);
                 if (up && FeetY >= ladder.TopY - 0.12f) move += -ladder.Forward * 2.5f;   // over the top and onto the roof
+                // A / D slide left and right along the ladder (the middle of the body stays inside its zone)
+                if (Mathf.Abs(input.x) > 0.1f)
+                {
+                    float across = Vector3.Dot(transform.position - ladder.transform.position, ladder.transform.right);
+                    float side = -input.x * climbSideSpeed;   // you face the wall: D is to the right of YOU (the ladder's own right is the other way)
+                    if ((side > 0f && across < 0.4f) || (side < 0f && across > -0.4f)) move += ladder.transform.right * side;
+                }
                 verticalVelocity = 0f;
                 controller.Move(move * Time.deltaTime);
                 if (down && controller.isGrounded) climbing = false;
@@ -450,7 +499,8 @@ public class FirstPersonController : NetworkBehaviour
 
         Vector3 horizontal = (transform.right * input.x + transform.forward * input.y) * speed;
         horizontal += pushVelocity;   // the Wolf's blow carries a Pig for a moment (no ragdoll, no damage)
-        pushVelocity = Vector3.MoveTowards(pushVelocity, Vector3.zero, pushDeceleration * Time.deltaTime);
+        bool pushing = Time.time < pushTargetUntil;
+        pushVelocity = Vector3.MoveTowards(pushVelocity, pushing ? pushTarget : Vector3.zero, (pushing ? pushRampPerSecond : pushDeceleration) * Time.deltaTime);
         Vector3 velocity = horizontal + Vector3.up * verticalVelocity;
         controller.Move(velocity * Time.deltaTime);
     }

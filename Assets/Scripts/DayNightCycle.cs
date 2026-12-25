@@ -318,6 +318,8 @@ public class DayNightCycle : NetworkBehaviour
             var player = client.PlayerObject;
             if (player == null || !player.TryGetComponent(out WolfController wolf) || !wolf.IsActiveWolf) continue;
             if (forestZone.Contains(player.transform.position, tolerance)) continue;   // already where it belongs: never moved
+            var caveRoot = FindAnyObjectByType<CaveRoot>();
+            if (caveRoot != null && caveRoot.Contains(player.transform.position)) continue;   // in the cave (a room outside the forest): left alone
             if (TryFindSafeSpot(player.transform.position, player.gameObject, out var spot)) wolf.ServerTeleport(spot);
         }
     }

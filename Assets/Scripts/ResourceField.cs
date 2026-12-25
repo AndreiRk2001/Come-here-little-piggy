@@ -87,11 +87,15 @@ public class ResourceField : NetworkBehaviour
     [SerializeField] private Vector4 sparkleSizes = new Vector4(0.28f, 0.7f, 0.5f, 0.7f);
     private Mesh quadMesh;
 
-    [Header("Stone: high risk, high reward")]
-    [Tooltip("Share of the Rocks and Pebbles that are placed in a band just beyond the edge of the plain (at the entrance of the forest, where the Wolf roams by day). The rest are spread everywhere.")]
-    [SerializeField, Range(0f, 1f)] private float stoneForestShare = 0.7f;
+    [Header("Pickaxe (from the cave)")]
+    [Tooltip("A Pig with the cave pickaxe gathers stone in this share of the time (0.6 = 40% faster).")]
+    [SerializeField, Range(0.2f, 1f)] private float pickaxeStoneFactor = 0.6f;
+    [Header("How much of each resource lies in the forest (the rest is on the plain)")]
+    [SerializeField, Range(0f, 1f)] private float hayInForest = 0.15f;
+    [SerializeField, Range(0f, 1f)] private float woodInForest = 0.55f;
+    [SerializeField, Range(0f, 1f)] private float stoneInForest = 0.75f;
     [Tooltip("The band, in metres from the edge of the plain: negative = inside the plain, positive = into the forest.")]
-    [SerializeField] private Vector2 stoneForestBand = new Vector2(-2f, 14f);
+    [SerializeField] private Vector2 forestBand = new Vector2(-2f, 18f);
 
     [Header("Gathering")]
     [SerializeField] private float interactDistance = 3f;
@@ -191,6 +195,7 @@ public class ResourceField : NetworkBehaviour
     public float GatherSecondsFor(int id, ResourceGatherer who)
     {
         float baseSeconds = GatherSeconds(id);
+        if (who != null && who.TryGetComponent(out FirstPersonController pickPig) && pickPig.HasPickaxe && (nodes[id].type == ResourceType.Pebble || nodes[id].type == ResourceType.Rock)) baseSeconds *= pickaxeStoneFactor;   // the pickaxe from the cave
         if (who == null || !who.TryGetComponent(out AppleBuff buff) || !buff.IsActive) return baseSeconds;
         switch (nodes[id].type)
         {
@@ -301,7 +306,7 @@ public class ResourceField : NetworkBehaviour
         int samples = Mathf.Max(1, evenSpreadSamples);
         for (int n = 0; n < count; n++)
         {
-            bool edgeBound = (type == ResourceType.Rock || type == ResourceType.Pebble) && rng.NextDouble() < stoneForestShare;   // this stone goes to the forest entrance
+            bool edgeBound = rng.NextDouble() < ForestShare(type);   // this one goes into the forest, near its edge
             // "Best candidate" placement: gather a few valid random spots and keep the one furthest from everything
             // already placed. Pure random placement clumps; this fills the gaps and spreads resources evenly, while
             // staying random. Every peer makes exactly the same random draws, so all peers get the same layout.
@@ -602,7 +607,7 @@ public class ResourceField : NetworkBehaviour
     private bool TryFindSpot(int slot, out Vector3 spot)
     {
         spot = Vector3.zero;
-        bool edgeBound = nodes[slot].type == ResourceType.Pebble && Random.value < stoneForestShare;
+        bool edgeBound = Random.value < ForestShare(nodes[slot].type);
         float radius = nodes[slot].radius;
         int samples = Mathf.Max(1, evenSpreadSamples);
         bool found = false; float bestScore = -1f; Vector2 best = Vector2.zero; int valid = 0;
@@ -636,13 +641,24 @@ public class ResourceField : NetworkBehaviour
         }
     }
 
+    /// <summary>The share of this resource type that is placed in the forest: hay 15%, wood 55%, stone 75% (so the plain holds 85% / 45% / 25%).</summary>
+    private float ForestShare(ResourceType type)
+    {
+        switch (type)
+        {
+            case ResourceType.HayBundle: case ResourceType.HayPile: return hayInForest;
+            case ResourceType.Twig: case ResourceType.Log: return woodInForest;
+            default: return stoneInForest;
+        }
+    }
+
     /// <summary>True if p lies in the stone band just beyond the edge of the plain.</summary>
     private bool InStoneBand(Vector2 p)
     {
         if (forest == null) return true;
         var c = forest.CenterXZ;
         float outwards = Vector2.Distance(p, c) - forest.PlainRadiusToward(p.x, p.y);
-        return outwards >= stoneForestBand.x && outwards <= stoneForestBand.y;
+        return outwards >= forestBand.x && outwards <= forestBand.y;
     }
 
     /// <summary>Safety: a new position must have the ground under it (nothing may appear in empty space).</summary>

@@ -207,6 +207,13 @@ public class CharacterModel : MonoBehaviour
         rig.toolStone.transform.SetParent(rig.armR, false); rig.toolStone.transform.localPosition = new Vector3(0f, -0.66f, 0.14f);
         Part(rig.toolStone.transform, "Stone", sphere, stoneMat, Vector3.zero, new Vector3(0.3f, 0.22f, 0.28f));
         rig.toolStone.SetActive(false);
+        // the wolf fur from the cave, worn as a cape on the back (only visible while it is worn)
+        var furMat = Tint(baseMaterial, new Color(0.62f, 0.63f, 0.68f));
+        rig.cape = new GameObject("FurCape") { hideFlags = HideFlags.DontSave }.transform;
+        rig.cape.SetParent(hips, false); rig.cape.localPosition = new Vector3(0f, 1.0f, -0.4f);
+        Part(rig.cape, "Fur", cube, furMat, new Vector3(0f, -0.5f, -0.05f), new Vector3(0.85f, 1.05f, 0.1f));
+        Part(rig.cape, "FurTop", sphere, furMat, new Vector3(0f, 0.02f, -0.02f), new Vector3(0.95f, 0.25f, 0.25f));
+        rig.cape.gameObject.SetActive(false);
 
         // head: round, flat snout with two nostrils, small eyes, pointed ears
         rig.head = Pivot(hips, "Head", new Vector3(0f, 0.6f, 0.02f));

@@ -17,6 +17,8 @@ public class PlayerInteractor : NetworkBehaviour
     [Tooltip("A door can be opened or closed from this far away, metres.")]
     [SerializeField] private float doorRange = 3.5f;
 
+    private CaveSystem cave; private int caveNearby;
+    private BuildingPiece highlightedPiece;
     private float nextDoorScan;
     private readonly System.Collections.Generic.List<BuildingPiece> doors = new System.Collections.Generic.List<BuildingPiece>();
 
@@ -192,6 +194,18 @@ public class PlayerInteractor : NetworkBehaviour
             }
         }
 
+        if (cave == null) cave = FindAnyObjectByType<CaveSystem>();
+        caveNearby = canLook && cave != null ? cave.Nearby(transform.position) : 0;
+
+        // the piece you look at is lit up a little (local only)
+        var wanted = lookPiece != null && lookDistance <= healthBarDistance && lookPiece.ItemData != null ? lookPiece : null;
+        if (wanted != highlightedPiece)
+        {
+            if (highlightedPiece != null) highlightedPiece.SetHighlighted(false);
+            highlightedPiece = wanted;
+            if (highlightedPiece != null) highlightedPiece.SetHighlighted(true);
+        }
+
         var kb = Keyboard.current;
         bool rHeld = kb != null && kb.rKey.isPressed, eHeld = kb != null && kb.eKey.isPressed;
         var mouseNow = Mouse.current;
@@ -233,6 +247,7 @@ public class PlayerInteractor : NetworkBehaviour
         if (canRepair && rPressed && !needRelease && Affordable(lookPiece)) Begin(Kind.Repair, repairId);
         else if (canDestroy && kPressed && !needRelease) Begin(Kind.Destroy, destroyId);
         else if (canProp && kPressed && !needRelease) Begin(Kind.Prop, propId);
+        else if (cave != null && caveNearby != 0 && ePressed && !needRelease) { needRelease = true; cave.RequestTake(caveNearby); }   // E next to the fur or the pickaxe in the cave
         else if (lookPiece != null && lookPiece.HasDoor && lookDistance <= doorRange && ePressed && !needRelease) { needRelease = true; lookPiece.RequestToggleDoor(); }   // E at a door: open or close it
         else if (lookBush >= 0 && !lookBushOccupied && ePressed && !needRelease) { needRelease = true; if (Pig() != null) Pig().RequestHide(lookBush); }   // E at a bush: hide
         else if (canEat && ePressed && !needRelease) Begin(Kind.Eat, eatId);
@@ -361,7 +376,7 @@ public class PlayerInteractor : NetworkBehaviour
         if (activeKind != Kind.None) DrawRing(cx, cy, Progress);
 
         // health bar of the piece under the crosshair (only while looking at it)
-        if (lookPiece != null && lookDistance <= healthBarDistance && lookPiece.ItemData != null) DrawPieceBar(lookPiece, scale);
+        if (lookPiece != null && lookDistance <= healthBarDistance && lookPiece.ItemData != null) { DrawCornerMarks(lookPiece, scale); DrawPieceBar(lookPiece, scale); }
 
         string prompt = null; Color color = Color.white;
         if (!CanAct) { /* the Wolf only sees the bar: no repair / eat prompts */ }
@@ -374,6 +389,8 @@ public class PlayerInteractor : NetworkBehaviour
             if (!ok) color = new Color(1f, 0.45f, 0.45f);
         }
         else if (DemolishSelected && lookProp >= 0 && lookDistance <= destroyRange) prompt = "HOLD LEFT MOUSE TO DEMOLISH  (" + (propField != null ? propField.NameOf(lookProp) : "scenery") + ")";
+        else if (caveNearby == 1) prompt = cave.FurAvailable ? "PRESS E TO TAKE THE WOLF FUR  (hides you from the Wolf for a minute)" : "THE FUR WAS TAKEN TODAY";
+        else if (caveNearby == 2) prompt = cave.PickaxeAvailable ? "PRESS E TO TAKE THE PICKAXE  (stone gathers faster)" : "THE PICKAXE IS GONE";
         else if (lookPiece != null && lookPiece.HasDoor && lookDistance <= doorRange) prompt = lookPiece.DoorIsOpen ? "PRESS E TO CLOSE THE DOOR" : "PRESS E TO OPEN THE DOOR";
         else if (lookBush >= 0) { prompt = lookBushOccupied ? "BUSH OCCUPIED" : "PRESS E TO HIDE"; if (lookBushOccupied) color = new Color(1f, 0.45f, 0.45f); }
         else if (lookApple != null && lookDistance <= eatRange) prompt = "HOLD E TO EAT";
@@ -388,7 +405,8 @@ public class PlayerInteractor : NetworkBehaviour
         {
             if (promptStyle == null) promptStyle = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.UpperCenter, fontStyle = FontStyle.Bold };
             promptStyle.fontSize = Mathf.RoundToInt(20f * scale);
-            var r = new Rect(cx - 300f, cy + 34f * scale, 600f, 64f * scale);
+            float promptOffset = lookPiece != null && lookDistance <= healthBarDistance && lookPiece.ItemData != null ? 98f : 34f;   // below the health bar when there is one
+            var r = new Rect(cx - 300f, cy + promptOffset * scale, 600f, 64f * scale);
             promptStyle.normal.textColor = new Color(0f, 0f, 0f, 0.8f);
             GUI.Label(new Rect(r.x + 1.5f, r.y + 1.5f, r.width, r.height), prompt, promptStyle);
             promptStyle.normal.textColor = color;
@@ -396,11 +414,60 @@ public class PlayerInteractor : NetworkBehaviour
         }
     }
 
+    /// <summary>
+    /// Corner marks at the real corners of the piece under the crosshair (the large face turned towards you): each corner gets two short
+    /// strokes that follow the edges of that face, so they sit exactly on the object, whatever its angle.
+    /// </summary>
+    private void DrawCornerMarks(BuildingPiece piece, float scale)
+    {
+        if (playerCamera == null || piece.ItemData == null) return;
+        BuildCatalog.LocalBounds(piece.ItemData, out Vector3 centre, out Vector3 size);
+        // the thin direction of the piece (a wall is thin in z, a floor in y, a ladder in z) decides which two faces are the big ones
+        int thin = size.x <= size.y && size.x <= size.z ? 0 : (size.y <= size.z ? 1 : 2);
+        int a = (thin + 1) % 3, b = (thin + 2) % 3;
+        Vector3 half = size * 0.5f;
+        Vector3 Axis(int i, float s) { var v = Vector3.zero; v[i] = s; return v; }
+        Vector3 faceUp = centre + Axis(thin, half[thin]), faceDown = centre - Axis(thin, half[thin]);
+        Vector3 camLocal = piece.transform.InverseTransformPoint(playerCamera.transform.position);
+        Vector3 face = Vector3.Distance(camLocal, faceUp) < Vector3.Distance(camLocal, faceDown) ? faceUp : faceDown;   // the face towards the camera
+        var screen = new Vector2[4]; int n = 0;
+        for (int sa = -1; sa <= 1; sa += 2)
+            for (int sb = -1; sb <= 1; sb += 2)
+            {
+                var sp = playerCamera.WorldToScreenPoint(piece.transform.TransformPoint(face + Axis(a, sa * half[a]) + Axis(b, sb * half[b])));
+                if (sp.z <= 0.05f) return;   // a corner behind the camera: the marks would be wrong
+                screen[n++] = new Vector2(sp.x, Screen.height - sp.y);
+            }
+        // corners in order: (-a,-b) (-a,+b) (+a,-b) (+a,+b); each corner points to its two neighbours along the edges
+        int[][] neighbours = { new[] { 1, 2 }, new[] { 0, 3 }, new[] { 0, 3 }, new[] { 1, 2 } };
+        float stroke = 20f * scale, thick = 3f * scale;
+        for (int i = 0; i < 4; i++)
+            foreach (int j in neighbours[i])
+            {
+                Vector2 from = screen[i], to = screen[j]; float length = Vector2.Distance(from, to);
+                if (length < 8f) continue;
+                Vector2 end = from + (to - from) / length * Mathf.Min(stroke, length * 0.4f);
+                DrawStroke(from, end, thick + 2f, new Color(0f, 0f, 0f, 0.7f));
+                DrawStroke(from, end, thick, new Color(0.96f, 0.95f, 0.88f, 0.95f));
+            }
+        GUI.color = Color.white;
+    }
+
+    private static void DrawStroke(Vector2 from, Vector2 to, float thickness, Color colour)
+    {
+        var delta = to - from; float length = delta.magnitude; if (length < 0.5f) return;
+        var matrix = GUI.matrix;
+        GUIUtility.RotateAroundPivot(Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg, from);
+        GUI.color = colour;
+        GUI.DrawTexture(new Rect(from.x, from.y - thickness * 0.5f, length, thickness), Texture2D.whiteTexture);
+        GUI.matrix = matrix;
+    }
+
     private void DrawPieceBar(BuildingPiece piece, float scale)
     {
         // just above the crosshair, so it is always where the player is looking (never hidden behind other UI)
         float w = 190f * scale, h = 18f * scale;
-        var bar = new Rect(Screen.width * 0.5f - w * 0.5f, Screen.height * 0.5f - 56f * scale, w, h);
+        var bar = new Rect(Screen.width * 0.5f - w * 0.5f, Screen.height * 0.5f + 70f * scale, w, h);   // under the crosshair
 
         float f = Mathf.Clamp01(piece.Hp / (float)piece.MaxHp);
         GUI.color = new Color(0f, 0f, 0f, 0.65f); GUI.DrawTexture(new Rect(bar.x - 2f, bar.y - 2f, bar.width + 4f, bar.height + 4f), Texture2D.whiteTexture);
@@ -411,7 +478,7 @@ public class PlayerInteractor : NetworkBehaviour
         if (barStyle == null) barStyle = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
         barStyle.fontSize = Mathf.RoundToInt(12f * scale);
         barStyle.normal.textColor = Color.white;
-        GUI.Label(bar, piece.ItemData.displayName + "  " + piece.Hp + " / " + piece.MaxHp, barStyle);
+        GUI.Label(bar, piece.Hp + " / " + piece.MaxHp, barStyle);   // no name: the corner marks show what you are looking at
     }
 
     private static void DrawRing(float cx, float cy, float progress)

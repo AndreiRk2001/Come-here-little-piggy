@@ -58,9 +58,9 @@ public class WolfController : NetworkBehaviour
     [SerializeField] private float superDoubleTapSeconds = 0.3f;
     [SerializeField] private float superFovBoost = 14f;
     [Tooltip("After the super sprint ends the speed falls to the normal one over about this many seconds, and the body rises slowly.")]
-    [SerializeField] private float superEaseSeconds = 0.7f;
+    [SerializeField] private float superEaseTime = 0.47f;
     [Tooltip("While the breath bar fills (blow) the Wolf walks at this share of its speed (0.1 = -90%).")]
-    [SerializeField] private float blowChargeSpeedFactor = 0.1f;
+    [SerializeField] private float blowWalkFactor = 0.1f;
     [Header("After a landed hit")]
     [Tooltip("The Wolf is slowed for this many seconds after hitting a Pig (it cannot sprint meanwhile).")]
     [SerializeField] private float hitSlowSeconds = 1.5f;
@@ -92,6 +92,9 @@ public class WolfController : NetworkBehaviour
     public bool IsSuper => netSuper.Value;
     private float superBar = 1f, lastShiftTap = -9f, slowUntil;
     private bool superActive, superRecharging;
+    private float superStartedAt;
+    [Tooltip("The super sprint cannot be cancelled in its first moments (seconds).")]
+    [SerializeField] private float superMinSeconds = 0.1f;
     private float smoothSpeed;
     /// <summary>Server: how the Wolf moved recently (a client-owned Wolf is only seen through its network updates).</summary>
     public Vector3 ServerVelocity { get; private set; }
@@ -126,6 +129,8 @@ public class WolfController : NetworkBehaviour
         0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
     /// <summary>Look pitch in degrees on every peer: positive = looking down.</summary>
     public float SyncedPitch => IsOwner ? pitch : netPitch.Value;
+    /// <summary>Where the Wolf looks, on every peer (its yaw and the synchronised pitch).</summary>
+    public Vector3 SyncedLookDirection => transform.rotation * Quaternion.Euler(SyncedPitch, 0f, 0f) * Vector3.forward;
 
     private CharacterController controller;
     private PlayerCharacter character;
@@ -287,8 +292,9 @@ public class WolfController : NetworkBehaviour
         var perks = Squirrels;
         bool stunned = Time.time < stunUntil;
         bool offerOpen = perks != null && perks.LocalOfferOpen;   // choosing a perk card: the Wolf stands still
-        bool blowingNow = attack != null && attack.IsBlowing;   // the Wolf stands still while it blows
-        if (offerOpen || stunned || blowingNow) { input = Vector2.zero; jumpPressed = false; sprintHeld = false; crouchHeld = false; }
+        bool breathing = attack != null && (attack.IsBlowing || attack.IsChargingBlow);   // filling the breath or blowing: slow walk only
+        if (offerOpen || stunned) { input = Vector2.zero; jumpPressed = false; sprintHeld = false; crouchHeld = false; }
+        if (breathing) sprintHeld = false;
         input = Vector2.ClampMagnitude(input, 1f);
 
         // SUPER SPRINT: double-tap Shift, by day, in the forest, with a full bar. Once started it cannot be stopped: only an empty bar ends it.
@@ -296,7 +302,11 @@ public class WolfController : NetworkBehaviour
         bool day = cycle != null && cycle.WolfRestricted;
         if (keyboard != null && !offerOpen && (keyboard.leftShiftKey.wasPressedThisFrame || keyboard.rightShiftKey.wasPressedThisFrame))
         {
-            if (Time.time - lastShiftTap < superDoubleTapSeconds && day && !superActive && !superRecharging && superBar >= 0.999f) { superActive = true; lastShiftTap = -9f; }
+            if (superActive)
+            {
+                if (Time.time - superStartedAt >= superMinSeconds) { superActive = false; superRecharging = true; lastShiftTap = -9f; }   // Shift again: stop the super sprint (not in its very first moment)
+            }
+            else if (!breathing && Time.time - lastShiftTap < superDoubleTapSeconds && day && !superRecharging && superBar >= 0.999f) { superActive = true; superStartedAt = Time.time; lastShiftTap = -9f; }
             else lastShiftTap = Time.time;
         }
         if (superActive)
@@ -325,10 +335,10 @@ public class WolfController : NetworkBehaviour
         else if (sprinting) speed *= sprintMultiplier * (perks != null ? perks.PerkSprintMultiplier : 1f);
         if (perks != null) speed *= perks.PerkSpeedMultiplier;
         if (slowed) speed *= slowFactorNow;
-        if (attack != null && attack.IsChargingBlow) speed *= blowChargeSpeedFactor;   // filling the breath: the Wolf hardly moves
+        if (breathing && !superActive) speed = walkSpeed * blowWalkFactor;   // 10% of the normal walk: slow, but never stuck
         // coming out of the super sprint the speed falls gradually instead of dropping to the sprint at once
         if (speed >= smoothSpeed) smoothSpeed = speed;
-        else smoothSpeed = Mathf.MoveTowards(smoothSpeed, speed, ((superRunSpeed - walkSpeed * sprintMultiplier) / Mathf.Max(0.2f, superEaseSeconds)) * Time.deltaTime);
+        else smoothSpeed = Mathf.MoveTowards(smoothSpeed, speed, ((superRunSpeed - walkSpeed * sprintMultiplier) / Mathf.Max(0.2f, superEaseTime)) * Time.deltaTime);
         if (!lastWasSuper && !superActive) smoothSpeed = speed;   // only the super sprint is eased out; everything else changes at once, as before
         lastWasSuper = superActive || (lastWasSuper && smoothSpeed > speed + 0.05f);
         speed = smoothSpeed;
@@ -476,9 +486,9 @@ public class WolfController : NetworkBehaviour
     private void UpdateCrouchVisuals()
     {
         float target = netCrouching.Value || netSuper.Value ? 1f : 0f;   // the super sprint is run on four legs, as low as a crouch
-        if (wasSuperNet && !netSuper.Value) riseSlowUntil = Time.time + superEaseSeconds;   // the super sprint just ended: stand up slowly
+        if (wasSuperNet && !netSuper.Value) riseSlowUntil = Time.time + superEaseTime;   // the super sprint just ended: stand up slowly
         wasSuperNet = netSuper.Value;
-        float rate = Time.time < riseSlowUntil ? 1f / Mathf.Max(0.2f, superEaseSeconds) : crouchTransitionSpeed;
+        float rate = Time.time < riseSlowUntil ? 1f / Mathf.Max(0.2f, superEaseTime) : crouchTransitionSpeed;
         crouchAmount = Mathf.MoveTowards(crouchAmount, target, rate * Time.deltaTime);
 
         float factor = Mathf.Lerp(1f, crouchHeightFactor, crouchAmount);

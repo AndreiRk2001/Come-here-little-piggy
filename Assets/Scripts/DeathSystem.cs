@@ -26,6 +26,16 @@ public class DeathSystem : NetworkBehaviour
     private FirstPersonController movement;
     private NetworkMenu menu;
     private float lastReviveTime = -999f;
+    // ---- SPECTATOR: a dead Pig flies a free camera through walls and trees, but not out of the playable area
+    [Header("Spectator")]
+    [SerializeField] private float spectateSpeed = 9f;
+    [SerializeField] private float spectateFastMultiplier = 2.5f;
+    [Tooltip("The free camera may not go farther than the playable area plus this many metres.")]
+    [SerializeField] private float spectateMargin = 2f;
+    private bool spectating;
+    private Camera spectateCamera; private Transform cameraParent; private Vector3 cameraLocalPos; private Quaternion cameraLocalRot;
+    private float spectateYaw, spectatePitch;
+    public bool IsSpectating => spectating;
     private GUIStyle titleStyle, buttonStyle;
 
     /// <summary>True when this player has a character and 0 HP. Same answer on every peer.</summary>
@@ -47,12 +57,61 @@ public class DeathSystem : NetworkBehaviour
         if (!IsOwner) return;
         if (now <= 0 && previous > 0) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; }   // show the death screen
         if (now > 0 && previous <= 0) { Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false; } // back to playing
+        if (now > 0 && previous <= 0) StopSpectating();
     }
 
     private void Update()
     {
+        if (IsOwner && spectating) { UpdateSpectator(); return; }
         // Keep the mouse free while the death screen is up (nothing else may re-lock it).
         if (IsOwner && IsDead && Cursor.lockState != CursorLockMode.None) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; }
+    }
+
+    private void StartSpectating()
+    {
+        if (spectating) return;
+        spectateCamera = GetComponentInChildren<Camera>(true);
+        if (spectateCamera == null) return;
+        cameraParent = spectateCamera.transform.parent; cameraLocalPos = spectateCamera.transform.localPosition; cameraLocalRot = spectateCamera.transform.localRotation;
+        spectateYaw = spectateCamera.transform.eulerAngles.y; spectatePitch = 15f;
+        spectateCamera.transform.SetParent(null, true);   // the camera leaves the fallen body
+        spectating = true;
+        Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false;
+    }
+
+    private void StopSpectating()
+    {
+        if (!spectating) return;
+        spectating = false;
+        if (spectateCamera != null) { spectateCamera.transform.SetParent(cameraParent, false); spectateCamera.transform.localPosition = cameraLocalPos; spectateCamera.transform.localRotation = cameraLocalRot; }
+    }
+
+    private void UpdateSpectator()
+    {
+        if (spectateCamera == null) { spectating = false; return; }
+        var kb = UnityEngine.InputSystem.Keyboard.current; var mouse = UnityEngine.InputSystem.Mouse.current;
+        if (kb != null && kb.escapeKey.wasPressedThisFrame)   // Esc: the pause menu (mouse free) and back
+        {
+            bool lockIt = Cursor.lockState != CursorLockMode.Locked;
+            Cursor.lockState = lockIt ? CursorLockMode.Locked : CursorLockMode.None; Cursor.visible = !lockIt;
+        }
+        if (Cursor.lockState != CursorLockMode.Locked || kb == null) return;
+        if (mouse != null) { var d = mouse.delta.ReadValue() * 0.1f; spectateYaw += d.x; spectatePitch = Mathf.Clamp(spectatePitch - d.y, -89f, 89f); }
+        var t = spectateCamera.transform;
+        t.rotation = Quaternion.Euler(spectatePitch, spectateYaw, 0f);
+        Vector3 move = Vector3.zero;
+        if (kb.wKey.isPressed) move += t.forward; if (kb.sKey.isPressed) move -= t.forward;
+        if (kb.dKey.isPressed) move += t.right; if (kb.aKey.isPressed) move -= t.right;
+        if (kb.spaceKey.isPressed) move += Vector3.up; if (kb.leftCtrlKey.isPressed || kb.cKey.isPressed) move -= Vector3.up;
+        float speed = spectateSpeed * (kb.leftShiftKey.isPressed ? spectateFastMultiplier : 1f);
+        var p = t.position + move.normalized * speed * Time.deltaTime;
+        var forest = FindAnyObjectByType<ForestGenerator>();
+        if (forest != null)   // never out of the playable area
+        {
+            float h = forest.HalfExtent + spectateMargin; var c = forest.CenterXZ;
+            p.x = Mathf.Clamp(p.x, c.x - h, c.x + h); p.z = Mathf.Clamp(p.z, c.y - h, c.y + h); p.y = Mathf.Clamp(p.y, 0.3f, 60f);
+        }
+        t.position = p;
     }
 
     // ------------------------------------------------------------------ server
@@ -86,7 +145,14 @@ public class DeathSystem : NetworkBehaviour
     {
         if (!IsOwner || !IsDead) return;
         if (match == null) match = FindAnyObjectByType<MatchState>();
-        if (match != null && match.IsOver) return;    // the result screen takes over (and nobody can revive after the end)
+        if (match != null && match.IsOver) return;
+        if (spectating)
+        {
+            var hint = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(18f * Mathf.Clamp(Screen.height / 1080f, 1f, 2f)) };
+            hint.normal.textColor = new Color(1f, 0.85f, 0.6f);
+            GUI.Label(new Rect(0, Screen.height - 70f, Screen.width, 30f), "SPECTATING   -   WASD fly, Space / Ctrl up / down, Shift faster, Esc menu", hint);
+            return;
+        }    // the result screen takes over (and nobody can revive after the end)
 
         GUI.depth = -100;
         float scale = Mathf.Clamp(Screen.height / 1080f, 1f, 2f);
@@ -108,6 +174,7 @@ public class DeathSystem : NetworkBehaviour
         if (buttonStyle == null) buttonStyle = new GUIStyle(GUI.skin.button) { fontStyle = FontStyle.Bold };
         buttonStyle.fontSize = Mathf.RoundToInt(24f * scale);
         float w = 300f * scale, h = 64f * scale, x = (Screen.width - w) * 0.5f, y = Screen.height * 0.45f;
+        if (GUI.Button(new Rect(x, y - h - 16f * scale, w, h), "SPECTATE", buttonStyle)) StartSpectating();
         if (GUI.Button(new Rect(x, y, w, h), "REVIVE", buttonStyle)) ReviveRpc();
         if (GUI.Button(new Rect(x, y + h + 16f * scale, w, h), "DISCONNECT", buttonStyle))
         {

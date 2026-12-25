@@ -20,9 +20,10 @@ public class StoneProjectile : MonoBehaviour
 
     public static void Launch(Vector3 position, Vector3 velocity, float gravity, bool isServer, ulong throwerId, int damage, float slowSeconds, float slowFactor, float stunSeconds)
     {
-        var go = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-        Destroy(go.GetComponent<Collider>());   // the flight is tested with sphere casts, not with a collider
-        go.name = "ThrownStone";
+        // built WITHOUT a collider (a collider destroyed "later" would still push the thrower for a frame): the flight is tested with sphere casts
+        var temp = GameObject.CreatePrimitive(PrimitiveType.Sphere); var sphereMesh = temp.GetComponent<MeshFilter>().sharedMesh; DestroyImmediate(temp);
+        var go = new GameObject("ThrownStone");
+        go.AddComponent<MeshFilter>().sharedMesh = sphereMesh; go.AddComponent<MeshRenderer>();
         go.transform.position = position;
         go.transform.localScale = new Vector3(0.34f, 0.26f, 0.3f);   // a bit flat, like a stone
         var renderer = go.GetComponent<MeshRenderer>();
@@ -32,7 +33,7 @@ public class StoneProjectile : MonoBehaviour
         if (shader != null)
         {
             stone.material = new Material(shader);
-            stone.material.SetColor("_BaseColor", new Color(0.72f, 0.74f, 0.8f));
+            stone.material.SetColor("_BaseColor", new Color(0.42f, 0.44f, 0.5f));
             renderer.sharedMaterial = stone.material;
         }
         stone.velocity = velocity; stone.gravity = gravity; stone.isServer = isServer; stone.throwerId = throwerId;
@@ -117,6 +118,7 @@ public class StoneProjectile : MonoBehaviour
         health.TakeDamage(damage, DeathCause.Stones);
         wolf.ServerSlow(slowSeconds, slowFactor);
         wolf.ServerStun(stunSeconds);
+        if (wolf.TryGetComponent(out WolfAttack wolfAttack)) wolfAttack.ServerCancelBlow();   // a hit breaks the Wolf's breath (and starts its cooldown)
 #if UNITY_EDITOR
         Debug.Log("[stone] HIT the Wolf: " + damage + " damage, stun " + stunSeconds + " s");
 #endif

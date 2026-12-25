@@ -33,9 +33,9 @@ public class WolfAttack : NetworkBehaviour
     [Header("Claw visual (the reference image, drawn where the boxes are)")]
     [SerializeField] private Texture2D clawTexture;
     [Tooltip("Scales the three hit boxes (width, length, spacing) so the area that hits matches the claw picture. 1 = the original size.")]
-    [SerializeField] private float hitboxScale = 0.75f;
-    [Tooltip("Size of the claw-mark picture (50% of the old 3.3 x 3.3). The hit boxes follow it through hitboxScale.")]
-    [SerializeField] private Vector2 clawVisualSize = new Vector2(1.65f, 1.65f);
+    [SerializeField] private float hitboxFactor = 0.6f;   // 0.75 x 0.8: the hit area shrank with the picture
+    [Tooltip("Size of the claw-mark picture (50% of the old 3.3 x 3.3). The hit boxes follow it through hitboxFactor.")]
+    [SerializeField] private Vector2 clawPictureSize = new Vector2(1.32f, 1.32f);   // 20% smaller than 1.65
     [Tooltip("Where the MIDDLE claw mark sits in the picture (0..1 from the bottom-left). The picture is shifted so this point lands exactly on the crosshair.")]
     [SerializeField] private Vector2 clawPivot = new Vector2(0.474f, 0.582f);   // the point of the picture that lands exactly on the crosshair; calibrated from the player's two red-dot screenshots (about 550 px per unit in x and 600 px per unit in y on a 500 px high window)
     [Tooltip("Distance from the Wolf's EYE to the middle of the claws, along the look direction (up, down or ahead). If something solid is closer, the claws land on it.")]
@@ -73,18 +73,18 @@ public class WolfAttack : NetworkBehaviour
     [SerializeField] private float blowMinChargeSeconds = 0.35f;
     [SerializeField] private float blowCooldown = 6f;
     [Tooltip("How far a full breath reaches, metres (a short one reaches about half).")]
-    [SerializeField] private float blowReach = 18f;
+    [SerializeField] private float blowLengthMetres = 9f;
     [Tooltip("Half of the opening angle of the cone: wider = a bigger area is covered (the length stays the same).")]
-    [SerializeField] private float blowConeHalfAngle = 45f;
+    [SerializeField] private float blowConeDegrees = 49f;   // the far circle is 15% wider than with 45 degrees (tan 49 = 1.15)
     [Tooltip("How long one blow lasts, seconds: it keeps pushing and hurting while it blows.")]
     [SerializeField] private float blowSustainSeconds = 3f;
-    [Tooltip("Push on a Pig in the cone, in m/s per second (a Pig slows down by itself at 14 m/s per second, so a full breath wins by about the difference). No damage, no ragdoll.")]
-    [SerializeField] private float blowPushAcceleration = 34f;
+    
+    [SerializeField] private float blowPushMetresPerSecond = 0.8f;
     [Tooltip("Damage of a full breath to a building piece over the whole blow. Hay takes all of it, wood 40%, stone nothing.")]
     [SerializeField] private float blowTotalBuildingDamage = 30f;
     [SerializeField] private float blowWoodShare = 0.4f;
     [SerializeField] private float blowStoneShare = 0f;
-    [SerializeField] private Color blowConeColour = new Color(0.9f, 0.95f, 1f, 0.16f);
+    [SerializeField] private Color blowTint = new Color(0.9f, 0.95f, 1f, 0.08f);   // half as opaque as before
 
     [Header("Reach")]
     [Tooltip("Nothing farther than this from the Wolf's chest can be hit by the claws, whatever the boxes touch.")]
@@ -285,7 +285,7 @@ public class WolfAttack : NetworkBehaviour
             if (nearestSquirrel != null) squirrelManager.ServerEaten(nearestSquirrel);
         }
 
-        if (closestPiece != null)
+        if (closestPiece != null && !hitPlayer)   // one thing per hit: if a Pig was hit, the wall is not
         {
             var squirrels = FindAnyObjectByType<SquirrelManager>();   // the squirrel buff adds damage against buildings only
             int pieceDamage = squirrels != null ? Mathf.RoundToInt(PerkedDamage() * squirrels.BuildingDamageMultiplier) : PerkedDamage();
@@ -328,23 +328,40 @@ public class WolfAttack : NetworkBehaviour
         blowChargeTime = Mathf.Min(blowChargeSeconds, blowChargeTime + Time.deltaTime);
         if (mouse.leftButton.isPressed) return;
         blowCharging = false;
-        if (blowChargeTime < blowMinChargeSeconds) return;
+        if (blowChargeTime < blowChargeSeconds - 0.01f) return;   // only a FULL cast blows: letting go early blows nothing
         nextLocalBlow = Time.time + blowSustainSeconds + blowCooldown;
         blowActiveUntilOwner = Time.time + blowSustainSeconds;
         BlowRpc(wolf.EyePosition, wolf.LookDirection, Mathf.Clamp01(blowChargeTime / blowChargeSeconds));
     }
 
     // the blow lasts blowSustainSeconds: the server applies it in small steps while it blows
-    private float blowEnd, blowNextTick, blowReachNow, blowChargeNow;
+    private float blowEnd, blowNextTick, blowLengthMetresNow, blowChargeNow;
     private Vector3 blowMouth, blowDirection;
     private readonly Dictionary<BuildingPiece, float> blowCarry = new Dictionary<BuildingPiece, float>();
+
+    /// <summary>Server: a stone hit the Wolf while it was filling or blowing its breath: the breath stops and the cooldown starts.</summary>
+    public void ServerCancelBlow()
+    {
+        if (!IsServer) return;
+        if (Time.time < blowEnd) { blowEnd = 0f; blowCarry.Clear(); lastServerBlow = Time.time; }
+        CancelBlowRpc();
+    }
+
+    [Rpc(SendTo.Everyone)]
+    private void CancelBlowRpc()
+    {
+        foreach (var cone in FindObjectsByType<BlowCone>()) if (cone.Follows(wolf)) cone.StopNow();
+        if (IsOwner && (blowCharging || IsBlowing)) { blowCharging = false; blowActiveUntilOwner = 0f; nextLocalBlow = Time.time + blowCooldown; }
+    }
 
     private void ServerBlowTick()
     {
         if (Time.time >= blowEnd) { if (blowCarry.Count > 0) blowCarry.Clear(); return; }
         if (Time.time < blowNextTick) return;
         float step = 0.1f; blowNextTick = Time.time + step;
-        float charge = blowChargeNow, range = blowReachNow; Vector3 mouth = blowMouth, direction = blowDirection;
+        float charge = blowChargeNow, range = blowLengthMetresNow;
+        // the breath follows where the Wolf looks (its synchronised yaw and pitch), for the whole blow
+        Vector3 direction = wolf.SyncedLookDirection; Vector3 mouth = MouthFrom(wolf.EyePosition, direction);
         float ticks = Mathf.Max(1f, blowSustainSeconds / step);
         Physics.SyncTransforms();
 
@@ -359,7 +376,7 @@ public class WolfAttack : NetworkBehaviour
             Vector3 chest = p.transform.position + Vector3.up * 0.2f;   // the transform is the middle of the body (about 1.1 m above the feet)
             if (pig.IsHiding && bushesForBlow != null && pig.HiddenBush >= 0 && pig.HiddenBush < bushesForBlow.BushCount) { var bc = bushesForBlow.Centres[pig.HiddenBush]; chest = new Vector3(bc.x, p.transform.position.y, bc.y); }   // a hidden Pig counts where its bush is
             Vector3 to = chest - mouth; float distance = to.magnitude;
-            if (distance > range || distance < 0.05f || Vector3.Angle(direction, to) > blowConeHalfAngle) continue;
+            if (distance > range || distance < 0.05f || Vector3.Angle(direction, to) > blowConeDegrees) continue;
             if (Physics.Raycast(mouth, to / distance, out RaycastHit block, distance, ~0, QueryTriggerInteraction.Ignore) && block.collider.GetComponentInParent<FirstPersonController>() != pig) continue;
             Vector3 away = new Vector3(to.x, 0f, to.z); if (away.sqrMagnitude < 0.01f) away = new Vector3(direction.x, 0f, direction.z);
             if (pig.IsHiding)   // a Pig in a bush is thrown out and the bush is blown away
@@ -370,7 +387,7 @@ public class WolfAttack : NetworkBehaviour
                 if (blown != null && bush >= 0) blown.ServerRemoveBush(bush);
             }
             float strength = Mathf.Lerp(0.5f, 1f, charge) * Mathf.Lerp(1f, 0.55f, distance / range);
-            pig.ServerPush(away.normalized * blowPushAcceleration * step * strength);   // a steady push while it blows
+            pig.ServerPushTarget(away.normalized * blowPushMetresPerSecond * strength);   // a gentle, gradual drift away from the Wolf
         }
 
         // BUILDINGS: a grid of rays through the cone; the first piece each ray meets takes its share of the damage in this step
@@ -379,7 +396,7 @@ public class WolfAttack : NetworkBehaviour
         for (int yi = -2; yi <= 2; yi++)
             for (int pi = -2; pi <= 2; pi++)
             {
-                Vector3 ray = basis * Quaternion.Euler(pi * blowConeHalfAngle * 0.45f, yi * blowConeHalfAngle * 0.45f, 0f) * Vector3.forward;
+                Vector3 ray = basis * Quaternion.Euler(pi * blowConeDegrees * 0.45f, yi * blowConeDegrees * 0.45f, 0f) * Vector3.forward;
                 if (!Physics.Raycast(mouth, ray, out RaycastHit h2, range, ~0, QueryTriggerInteraction.Ignore)) continue;
                 var piece = h2.collider.GetComponentInParent<BuildingPiece>();
                 if (piece != null) hit.Add(piece);
@@ -407,15 +424,15 @@ public class WolfAttack : NetworkBehaviour
         direction.Normalize(); charge = Mathf.Clamp01(charge);
         if ((eye - AttackOrigin()).magnitude > maxOriginError) eye = AttackOrigin();
         blowMouth = MouthFrom(eye, direction); blowDirection = direction; blowChargeNow = charge;
-        blowReachNow = Mathf.Lerp(blowReach * 0.5f, blowReach, charge);
+        blowLengthMetresNow = Mathf.Lerp(blowLengthMetres * 0.5f, blowLengthMetres, charge);
         blowEnd = Time.time + blowSustainSeconds; blowNextTick = Time.time; blowCarry.Clear();
-        ShowBlowRpc(blowMouth, direction, blowReachNow);
+        ShowBlowRpc(blowMouth, direction, blowLengthMetresNow);
     }
 
     [Rpc(SendTo.Everyone)]
     private void ShowBlowRpc(Vector3 mouth, Vector3 direction, float range)
     {
-        BlowCone.Spawn(mouth, direction, range, blowConeHalfAngle, blowSustainSeconds + 0.3f, blowConeColour);
+        BlowCone.Spawn(mouth, direction, range, blowConeDegrees, blowSustainSeconds + 0.3f, blowTint, wolf);   // the cone turns with the Wolf
     }
 
     private void OnGUI()
@@ -439,11 +456,11 @@ public class WolfAttack : NetworkBehaviour
         return Mathf.RoundToInt(hitDamage * (squirrels != null ? squirrels.PerkDamageMultiplier : 1f));
     }
     public float Cooldown => cooldown;
-    // The three boxes are scaled (width, length and the spacing between them) by hitboxScale so the area that hits matches
+    // The three boxes are scaled (width, length and the spacing between them) by hitboxFactor so the area that hits matches
     // the claw picture; the depth towards the target is not scaled.
-    public Vector3 HitboxSize => new Vector3(pieceSize.x * hitboxScale, pieceSize.y * hitboxScale, pieceSize.z);
-    public float PieceSpacing => pieceSpacing * hitboxScale;
-    public float PieceStagger => pieceStaggerY * hitboxScale;
+    public Vector3 HitboxSize => new Vector3(pieceSize.x * hitboxFactor, pieceSize.y * hitboxFactor, pieceSize.z);
+    public float PieceSpacing => pieceSpacing * hitboxFactor;
+    public float PieceStagger => pieceStaggerY * hitboxFactor;
     public float PieceRoll => pieceRollDegrees;
     public float SlashForward => slashForward;
     public float SlashHeight => slashHeightAboveFeet;
@@ -585,9 +602,9 @@ public class WolfAttack : NetworkBehaviour
         // the three claw boxes tested on the server.
         var mark = new GameObject("WolfClawMark");
         // shifted so the middle claw mark (not the picture's corner-to-corner centre) is exactly on the aimed point
-        Vector3 pivotShift = rotation * new Vector3(-(clawPivot.x - 0.5f) * clawVisualSize.x, -(clawPivot.y - 0.5f) * clawVisualSize.y, 0f);
+        Vector3 pivotShift = rotation * new Vector3(-(clawPivot.x - 0.5f) * clawPictureSize.x, -(clawPivot.y - 0.5f) * clawPictureSize.y, 0f);
         mark.transform.SetPositionAndRotation(center + pivotShift, rotation);
-        mark.transform.localScale = new Vector3(clawVisualSize.x, clawVisualSize.y, 1f);
+        mark.transform.localScale = new Vector3(clawPictureSize.x, clawPictureSize.y, 1f);
         mark.AddComponent<MeshFilter>();
         var renderer = mark.AddComponent<MeshRenderer>();
         renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;

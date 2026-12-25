@@ -408,12 +408,17 @@ public class BuildingPiece : NetworkBehaviour
         doorOpen.Value = !doorOpen.Value;
     }
 
+    private bool highlighted;
+    /// <summary>Local only: the Pig is looking at this piece, so it is lit up a little.</summary>
+    public void SetHighlighted(bool on) { highlighted = on; }
+
     private MeshRenderer[] tintRenderers; private Color[] tintBase; private bool tintOn; private MaterialPropertyBlock tintBlock;
 
     /// <summary>While the breath hits the piece it shows the same colour in a slightly darker, pulsing tone (instead of a bright flash).</summary>
     private void UpdateBlowTint()
     {
-        bool want = !Collapsing && !flashing && NetworkManager != null && NetworkManager.ServerTime.Time < blowTintUntil.Value;
+        bool blown = NetworkManager != null && NetworkManager.ServerTime.Time < blowTintUntil.Value;
+        bool want = !Collapsing && !flashing && (blown || highlighted);
         if (!want && !tintOn) return;
         if (tintRenderers == null)
         {
@@ -422,7 +427,7 @@ public class BuildingPiece : NetworkBehaviour
             for (int i = 0; i < tintRenderers.Length; i++) tintBase[i] = tintRenderers[i].sharedMaterial != null && tintRenderers[i].sharedMaterial.HasProperty("_BaseColor") ? tintRenderers[i].sharedMaterial.GetColor("_BaseColor") : Color.white;
             tintBlock = new MaterialPropertyBlock();
         }
-        float tone = want ? 0.7f + 0.08f * Mathf.Sin(Time.time * 18f) : 1f;
+        float tone = !want ? 1f : blown ? 0.5f + 0.1f * Mathf.Sin(Time.time * 14f) : 1.22f;   // the breath darkens it, looking at it lights it up a little
         for (int i = 0; i < tintRenderers.Length; i++)
         {
             if (tintRenderers[i] == null) continue;

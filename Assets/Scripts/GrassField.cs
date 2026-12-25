@@ -62,6 +62,7 @@ public class GrassField : MonoBehaviour
     [Tooltip("The field is split into square chunks; only chunks in front of the camera and within range are drawn.")]
     [SerializeField] private float chunkSize = 20f;
     [SerializeField] private float drawDistance = 48f;
+    public float DrawDistance { get => drawDistance; set => drawDistance = Mathf.Max(10f, value); }
 
     private Mesh tuftMesh;
     private Material[] shadeMaterials = new Material[0];

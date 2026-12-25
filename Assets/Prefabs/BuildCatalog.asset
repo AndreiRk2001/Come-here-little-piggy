@@ -94,13 +94,13 @@ MonoBehaviour:
     allowOnOtherPieces: 0
     hayStat:
       cost: 6
-      health: 40
+      health: 80
     woodStat:
       cost: 8
-      health: 100
+      health: 150
     stoneStat:
       cost: 14
-      health: 220
+      health: 300
     parts:
     - position: {x: 0, y: 0.1, z: 0}
       euler: {x: 0, y: 0, z: 0}
@@ -118,13 +118,13 @@ MonoBehaviour:
     allowOnOtherPieces: 1
     hayStat:
       cost: 4
-      health: 40
+      health: 80
     woodStat:
       cost: 6
-      health: 100
+      health: 150
     stoneStat:
       cost: 10
-      health: 220
+      health: 300
     parts:
     - position: {x: 0, y: 1.25, z: 0}
       euler: {x: 0, y: 0, z: 0}
@@ -142,13 +142,13 @@ MonoBehaviour:
     allowOnOtherPieces: 1
     hayStat:
       cost: 4
-      health: 40
+      health: 80
     woodStat:
       cost: 6
-      health: 100
+      health: 150
     stoneStat:
       cost: 10
-      health: 220
+      health: 300
     parts:
     - position: {x: 0, y: 0.1, z: 0}
       euler: {x: 0, y: 0, z: 0}
@@ -167,13 +167,13 @@ MonoBehaviour:
     allowOnOtherPieces: 1
     hayStat:
       cost: 3
-      health: 40
+      health: 80
     woodStat:
       cost: 5
-      health: 100
+      health: 150
     stoneStat:
       cost: 8
-      health: 220
+      health: 300
     parts:
     - position: {x: -1.05, y: 1.25, z: 0}
       euler: {x: 0, y: 0, z: 0}

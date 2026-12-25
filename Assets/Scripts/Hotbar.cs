@@ -154,10 +154,30 @@ public class Hotbar : MonoBehaviour
                 throwCharging = false;
                 nextThrowAt = Time.time + pigController.ThrowCooldown;
                 var t = viewCamera.transform;
-                pigController.RequestThrow(t.position + t.forward * 0.6f - t.up * 0.12f, t.forward, throwChargeTime / Mathf.Max(0.05f, pigController.ThrowChargeSeconds));
+                float charge = throwChargeTime / Mathf.Max(0.05f, pigController.ThrowChargeSeconds);
+                Vector3 origin = t.position + t.forward * 0.6f - t.up * 0.12f;
+                pigController.RequestThrow(origin, AimDirection(origin, t, pigController.ThrowSpeedFor(charge), pigController.StoneGravity), charge);
             }
         }
         pigController.ThrowCharging = throwCharging;
+    }
+
+    /// <summary>
+    /// The direction that makes the stone land where the crosshair points: the point under the crosshair (or a far point if there is
+    /// nothing) is the target, and the launch angle is solved for the speed of this throw (the low arc). A target too far for the speed
+    /// is thrown straight along the crosshair and falls short.
+    /// </summary>
+    private static Vector3 AimDirection(Vector3 origin, Transform cam, float speed, float gravity)
+    {
+        if (!Physics.Raycast(cam.position, cam.forward, out var hit, 60f, ~0, QueryTriggerInteraction.Ignore)) return cam.forward;   // nothing there (the sky): throw straight along the crosshair
+        Vector3 target = hit.point;
+        Vector3 d = target - origin; var flat = new Vector3(d.x, 0f, d.z); float dx = flat.magnitude, dy = d.y;
+        if (dx < 1.5f || Vector3.Dot(d, cam.forward) < 0.3f) return cam.forward;   // the target is (almost) at your feet or behind the start of the throw: just throw ahead
+        float v2 = speed * speed, disc = v2 * v2 - gravity * (gravity * dx * dx + 2f * dy * v2);
+        if (disc < 0f) return cam.forward;   // too far for this throw: it falls short, along the crosshair (never lobbed up)
+        float angle = Mathf.Atan((v2 - Mathf.Sqrt(disc)) / (gravity * dx));
+        angle = Mathf.Clamp(angle, -0.6f, 0.95f);   // never steeper than about 55 degrees up
+        return ((flat / dx) * Mathf.Cos(angle) + Vector3.up * Mathf.Sin(angle)).normalized;
     }
 
     /// <summary>The little note under a slot: cooldown, cost, or what is missing.</summary>
@@ -322,6 +342,13 @@ public class Hotbar : MonoBehaviour
             noteStyle.fontSize = Mathf.RoundToInt(18f * scale); noteStyle.alignment = TextAnchor.MiddleCenter;
             noteStyle.normal.textColor = new Color(1f, 0.8f, 0.5f);
             GUI.Label(new Rect(0f, Screen.height * 0.5f + 40f * scale, Screen.width, 30f * scale), hintText, noteStyle);
+            noteStyle.alignment = TextAnchor.LowerCenter;
+        }
+        if (!wolf && pigController != null && (pigController.FurActive || pigController.HasPickaxe))   // what the cave gave this Pig
+        {
+            noteStyle.fontSize = Mathf.RoundToInt(16f * scale); noteStyle.alignment = TextAnchor.MiddleLeft; noteStyle.normal.textColor = new Color(0.85f, 0.9f, 1f);
+            string text = (pigController.FurActive ? "WOLF FUR  " + Mathf.CeilToInt(pigController.FurRemaining) + " s   " : "") + (pigController.HasPickaxe ? "PICKAXE" : "");
+            GUI.Label(new Rect(14f * scale, Screen.height - 120f * scale, 500f * scale, 26f * scale), text, noteStyle);
             noteStyle.alignment = TextAnchor.LowerCenter;
         }
         if (throwCharging && pigController != null)   // the throw POWER bar (under the crosshair): the longer you hold, the farther it flies; letting go at any moment throws

@@ -337,9 +337,10 @@ public class BuildSystem : NetworkBehaviour
         var pieces = FindObjectsByType<BuildingPiece>();
         float best = snapDistance; bool found = false; Vector3 bestPos = aim; float bestYaw = yaw;
 
+        float verticalWeight = kind == BuildCatalog.PieceKind.Ladder ? 0.35f : 0f;   // a ladder goes on the level you aim at, not on the next one up
         void Consider(Vector3 candidate, float candidateYaw)
         {
-            float d = new Vector2(candidate.x - aim.x, candidate.z - aim.z).magnitude;
+            float d = new Vector2(candidate.x - aim.x, candidate.z - aim.z).magnitude + Mathf.Abs(candidate.y - aim.y) * verticalWeight;
             if (d < best) { best = d; bestPos = candidate; bestYaw = candidateYaw; found = true; }
         }
 
@@ -516,6 +517,7 @@ public class BuildSystem : NetworkBehaviour
                     if (flatGap > 0.8f || Mathf.Abs(Mathf.DeltaAngle(yaw, YawOf(p))) > 25f) continue;
                     float topBase = p.transform.position.y + LadderZone.Height;
                     if (IsLadderAt(pieces, p.transform.position.x, p.transform.position.z, topBase)) continue;   // already extended
+                    if (desired.y < topBase - 0.8f) continue;   // aiming lower than the top of that ladder: a ladder of its own, not an extension
                     float score = Mathf.Abs(topBase - desired.y) * 10f + flatGap * 0.5f;
                     if (score < bestScore) { bestScore = score; bestWall = p; bestLevel = p.Level; bestPos = new Vector3(p.transform.position.x, topBase, p.transform.position.z); }
                 }
@@ -532,6 +534,14 @@ public class BuildSystem : NetworkBehaviour
                     if (score < bestScore) { bestScore = score; bestWall = p; bestLevel = p.Level; bestPos = p.transform.position + wallRot * new Vector3(Mathf.Clamp(local.x, -1.1f, 1.1f), 0f, side * ladderWallOffset); }
                 }
                 if (bestWall == null) return PlaceResult.NoSupport;
+                // right at the top of a ladder that stands in this column: join it (the bottom meets the top), never overlap it
+                foreach (var p in pieces)
+                {
+                    if (KindOf(p) != BuildCatalog.PieceKind.Ladder || p.Collapsing) continue;
+                    if (new Vector2(bestPos.x - p.transform.position.x, bestPos.z - p.transform.position.z).magnitude > 0.4f) continue;
+                    float topBase2 = p.transform.position.y + LadderZone.Height;
+                    if (bestPos.y > p.transform.position.y + 0.2f && bestPos.y < topBase2 + 0.6f && !IsLadderAt(pieces, p.transform.position.x, p.transform.position.z, topBase2)) bestPos.y = topBase2;
+                }
                 position = bestPos; level = bestLevel;
                 break;
             }
@@ -584,7 +594,8 @@ public class BuildSystem : NetworkBehaviour
                 if (item.kind == BuildCatalog.PieceKind.Wall && (pk == BuildCatalog.PieceKind.Foundation || pk == BuildCatalog.PieceKind.Wall)) continue;
                 if (item.kind == BuildCatalog.PieceKind.Roof && (pk == BuildCatalog.PieceKind.Wall || pk == BuildCatalog.PieceKind.Foundation)) continue;
                 if (item.kind == BuildCatalog.PieceKind.Roof && pk == BuildCatalog.PieceKind.Roof) continue;   // neighbouring roofs share an edge; the "same place" rule above stops real duplicates
-                if (item.kind == BuildCatalog.PieceKind.Ladder && (pk == BuildCatalog.PieceKind.Wall || pk == BuildCatalog.PieceKind.Foundation || pk == BuildCatalog.PieceKind.Roof || pk == BuildCatalog.PieceKind.Ladder)) continue;   // it leans on them, and ladders may be stacked into one long ladder
+                if (item.kind == BuildCatalog.PieceKind.Wall && pk == BuildCatalog.PieceKind.Roof) continue;   // a wall of the next storey stands on a floor (roof) that is already there
+                if (item.kind == BuildCatalog.PieceKind.Ladder && (pk == BuildCatalog.PieceKind.Wall || pk == BuildCatalog.PieceKind.Foundation || pk == BuildCatalog.PieceKind.Roof)) continue;   // it leans on them (a ladder on top of a ladder only touches it)
             }
             return PlaceResult.Obstructed;                                         // tree, rock, log, resource, player, other structure
         }

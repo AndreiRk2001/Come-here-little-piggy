@@ -15,7 +15,8 @@ public class CharacterAnimator : MonoBehaviour
     {
         public Transform root, hips, legL, legR, kneeL, kneeR, armL, armR, head, torso;
         public Transform[] tail = new Transform[0];
-        public GameObject toolBuild, toolSledge, toolStone;   // the Pig tools (inactive until selected)
+        public GameObject toolBuild, toolSledge, toolStone;
+        public Transform cape;   // the wolf fur, worn on a Pig's back   // the Pig tools (inactive until selected)
         public float thighLen, shinLen;   // metres: needed to keep the feet on the ground when the knees bend
     }
 
@@ -218,6 +219,12 @@ public class CharacterAnimator : MonoBehaviour
         if (rig.toolBuild != null && rig.toolBuild.activeSelf != (held == 0)) rig.toolBuild.SetActive(held == 0);
         if (rig.toolSledge != null && rig.toolSledge.activeSelf != (held == 1)) rig.toolSledge.SetActive(held == 1);
         if (rig.toolStone != null && rig.toolStone.activeSelf != (held == 2)) rig.toolStone.SetActive(held == 2);
+        if (rig.cape != null)
+        {
+            bool furOn = !wolf && pigController != null && alive && pigController.FurActive;
+            if (rig.cape.gameObject.activeSelf != furOn) rig.cape.gameObject.SetActive(furOn);
+            if (furOn) rig.cape.localRotation = Quaternion.Euler(8f + walkAmount * 30f + Mathf.Sin(clock * 9f) * 6f * walkAmount, 0f, Mathf.Sin(clock * 5f) * 3f * walkAmount);   // it streams out behind a running Pig
+        }
         float rollL = -armRoll, rollR = armRoll;
         if (held != 0 && held != 2) { buildSwingT = -1f; buildLean = 0f; }
         if (held == 1) { armL = SledgeArmL + armL * 0.1f; armR = SledgeArmR + armR * 0.1f; rollL = SledgeRollL; rollR = SledgeRollR; }   // both hands on the handle, across the body

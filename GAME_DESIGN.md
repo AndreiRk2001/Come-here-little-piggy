@@ -23,13 +23,13 @@ Feelings to aim for
 - **Wolf:** wins when every Pig is dead.
 - The only clock is the Wolf's hunger: 3 segments, one lost at the end of each night unless it ate a Pig; at 0 it dies. Only eating **Pigs** feeds it (no other animal).
 - Pigs can also hurt the Wolf with thrown stones (see 5).
-- Dead Pigs become spectators who may pass through walls and trees but not leave the playable area. [decided, not built]
+- Dead Pigs can SPECTATE: a free camera that flies through walls and trees but not out of the playable area. [done]
 
 ## 4. Pigs
 - Resources: hay, wood, stone (gather times 0.6 : 1 : 1.5), apples for hunger. [done]
 - Building on the plain only: foundation, wall, wall with a real door (opens and closes with E; the Wolf cannot work it, it has to break it), roof, and a **ladder** (wood only, leans on a wall; W climbs up, S down, at the top W steps onto the roof). [done]
-- (older line) - Building on the plain only: foundation, wall, door wall, wall with opening, roof. Materials differ in cost and HP (hay 40, wood 100, stone 220). Repair costs half. No limit on pieces. [done]
-- Resource layout test: ~85% of the hay, 45% of the wood and 25% of the stone in the plain, the rest in the forest. [decided, not applied]
+- (older line) - Building on the plain only: foundation, wall, door wall, wall with opening, roof. Materials differ in cost and HP (hay 80, wood 150, stone 300). Repair costs half. No limit on pieces. [done]
+- Resource layout test: hay 85% on the plain / 15% in the forest, wood 45% / 55%, stone 25% / 75%. [done]
 - Hotbar: **1 BUILD** (hammer), **2 DEMOLISH** (sledgehammer: own pieces and scenery), **3 STONES**. The same key again puts the tool away. [done]
 - **Stones:** hold left mouse to charge (farther throw), right mouse zooms; 3 stones per throw (lost on a miss); 5 damage, Wolf slowed 40% for 1 s and stunned 0.5 s (only from a nearly full throw); 5 s cooldown; the Pig moves 35% slower while aiming. [done]
 - Hide in bushes (E), only the ears show. [done]
@@ -50,7 +50,7 @@ Feelings to aim for
 ## 6. World
 - 142 x 142 m: a round irregular plain inside a forest. Border: fences, trees and stones, four trails ending at closed gates, hills beyond. Props (carts, camps, barrels, rocks) are placed by hand in the scene. [done]
 - Day/night lighting, ambience, heartbeat toward dusk. [done]
-- **Cave** [decided, not built]: a room beyond the hills, entered from the forest. Contains a bed with a **wolf fur** (a Pig wearing it is camouflaged: the Wolf sees it only within 2 m; wears out after ~60 s; one per day, one Pig; drop with G, pick up with E, shown as a cape) and a pickaxe left by an adventurer (faster stone gathering). A Pig inside the cave is in the same room as the Wolf if it is there; the Wolf's visit is not announced to the Pigs. Hiding spots in the room, creepy decor. What the Wolf gains there: open.
+- **Cave** [done, first version]: the cave mouth stands on the first trail in the forest; walking into it teleports you to a closed room far outside the playable area (bed with the **wolf fur**, table with the **pickaxe**, rocks to hide behind, bones and chains); a glowing doorway takes you back out. Pigs and the Wolf can enter at any moment (one entrance). The fur: one per day (first Pig to take it), worn 60 s as a cape, the Wolf sees its wearer only within 2 m. The pickaxe: one per match, its owner gathers stone 40% faster. Drop with G / pick up with E, and what the Wolf gains there, are still open.
 
 ## 7. Open questions
 - Win condition when Pigs compete: today the Pigs only win together (by the Wolf dying).

@@ -29,6 +29,7 @@ public class NetworkMenu : MonoBehaviour
     {
         var nm = NetworkManager.Singleton;
         if (nm == null) { Debug.LogError("NetworkMenu: no NetworkManager in the scene."); return; }
+        if (GetComponent<GraphicsQuality>() == null) gameObject.AddComponent<GraphicsQuality>();   // the GRAPHICS presets button
 
         // Reject connections beyond maxPlayers (the host counts as one).
         nm.NetworkConfig.ConnectionApproval = true;

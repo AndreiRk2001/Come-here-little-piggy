@@ -30,6 +30,7 @@ Full design, decisions and open questions: `GAME_DESIGN.md` (read it before sugg
 - Pattern after a code change: stop scenario, recompile, check the console, **save the scene by eval before start_scenario** (otherwise a "Scene modified" dialog blocks everything), start a clean scenario.
 - Multiplayer Play Mode clones (Player 2/3/4) keep a stale copy of the scene: after scene edits, stop the scenario, run on each clone `unity command --instance "Player N" eval` that opens Main with `OpenScene(..., Single)`, then start the scenario.
 - A modal dialog in any editor (e.g. "License revoked") blocks evals until the user clicks OK.
+- The cave is built by hand in the scene (object `Cave`); `Piggy > Build the cave in the scene` rebuilds it. Graphics presets (HIGH/MEDIUM/LOW, F10 or the GRAPHICS button) change shadows, render scale and tree/grass distance; trees are culled per instance in ForestGenerator.
 - Menu **Piggy > Auto-start network in Editor** turns the automatic host/join off, so the real menu (Host online / Join with a Relay code) can be tested. Relay code exists but was never run against the real service.
 
 ## Technical gotchas
