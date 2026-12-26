@@ -34,7 +34,7 @@ public class BuildingPiece : NetworkBehaviour
     [SerializeField] private float maxFallSeconds = 4f;
     [Tooltip("The piece alternates original colours / white at this interval while it falls.")]
     [SerializeField] private float collapseFlashInterval = 0.25f;
-    [Tooltip("Colour of the collapse flash: a soft light grey instead of pure white (gentler on the eyes). The damage hit flash stays pure white.")]
+    [Tooltip("Colour of the collapse flash: a soft light grey instead of pure white (gentler on the eyes). The damage hit flash is a similar soft grey now.")]
     [SerializeField] private Color collapseFlashColor = new Color(0.62f, 0.62f, 0.62f);
     [SerializeField] private float supportTolerance = 0.2f;
     [SerializeField] private float supportHeightTolerance = 0.3f;
@@ -322,7 +322,7 @@ public class BuildingPiece : NetworkBehaviour
         if (whiteMaterial == null)
         {
             whiteMaterial = new Material(shader) { name = "BuildingFlashWhite", hideFlags = HideFlags.DontSave };
-            whiteMaterial.SetColor("_BaseColor", Color.white);
+            whiteMaterial.SetColor("_BaseColor", new Color(0.6f, 0.6f, 0.63f));
         }
         if (dimMaterial == null)
         {

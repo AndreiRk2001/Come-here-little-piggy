@@ -43,7 +43,7 @@ public class DayNightCycle : NetworkBehaviour
 {
     [Header("Cycle (seconds)")]
     [SerializeField] private float dayDuration = 300f;
-    [SerializeField] private float nightDuration = 300f;
+    [SerializeField] private float nightDurationSeconds = 180f;   // 3 minutes (renamed so the old 300 saved in the scene is ignored)
 
     [Header("Wolf rules")]
     [Tooltip("During DAY the Wolf must stay inside the Forest Zone.")]
@@ -112,7 +112,7 @@ public class DayNightCycle : NetworkBehaviour
     public int PhaseIndex => state.Value.index;
     public float PhaseDuration => state.Value.duration;
     public float DayDuration => dayDuration;
-    public float NightDuration => nightDuration;
+    public float NightDuration => nightDurationSeconds;
     public ForestZone Zone => forestZone;
 
     /// <summary>1 = full day light, 0 = full night, as currently shown (other visuals, like the fog, follow it).</summary>
@@ -161,7 +161,7 @@ public class DayNightCycle : NetworkBehaviour
 
     // ------------------------------------------------------------------ server: the cycle
 
-    private float DurationOf(CyclePhase p) => Mathf.Max(1f, p == CyclePhase.Day ? dayDuration : nightDuration);
+    private float DurationOf(CyclePhase p) => Mathf.Max(1f, p == CyclePhase.Day ? dayDuration : nightDurationSeconds);
 
     private void StartPhase(CyclePhase phase, double startTime, int index)
     {
@@ -317,7 +317,7 @@ public class DayNightCycle : NetworkBehaviour
         {
             var player = client.PlayerObject;
             if (player == null || !player.TryGetComponent(out WolfController wolf) || !wolf.IsActiveWolf) continue;
-            if (forestZone.Contains(player.transform.position, tolerance)) continue;   // already where it belongs: never moved
+            if (forestZone.Contains(player.transform.position, tolerance, forestZone.WolfInset)) continue;   // already where it belongs: never moved
             var caveRoot = FindAnyObjectByType<CaveRoot>();
             if (caveRoot != null && caveRoot.Contains(player.transform.position)) continue;   // in the cave (a room outside the forest): left alone
             if (TryFindSafeSpot(player.transform.position, player.gameObject, out var spot)) wolf.ServerTeleport(spot);
@@ -327,14 +327,14 @@ public class DayNightCycle : NetworkBehaviour
     /// <summary>The nearest point of the Forest Zone that is clear of trees, resources, buildings and other players.</summary>
     public bool TryFindSafeSpot(Vector3 from, GameObject self, out Vector3 result)
     {
-        var baseSpot = forestZone.Clamp(from);
+        var baseSpot = forestZone.Clamp(from, forestZone.WolfInset);
         for (int ring = 0; ring < 12; ring++)
         {
             int count = ring == 0 ? 1 : 12;
             for (int k = 0; k < count; k++)
             {
                 float angle = k * Mathf.PI * 2f / count;
-                var candidate = forestZone.Clamp(baseSpot + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * (ring * 1.5f));
+                var candidate = forestZone.Clamp(baseSpot + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * (ring * 1.5f), forestZone.WolfInset);
                 if (!TryGroundY(candidate.x, candidate.z, out float y)) continue;
                 candidate.y = y + 0.05f;
                 if (SpotIsFree(candidate, self)) { result = candidate; return true; }
@@ -563,10 +563,12 @@ public class DayNightCycle : NetworkBehaviour
 
     private static void DrawOutlined(Rect rect, string text, GUIStyle style, Color color)
     {
+        style.hover.textColor = color; style.active.textColor = color; style.focused.textColor = color;   // no white "hover" colour when the mouse is over the strip
         style.normal.textColor = new Color(0f, 0f, 0f, color.a);
+        style.hover.textColor = style.normal.textColor;   // the outline stays black under the mouse too
         foreach (var o in new[] { new Vector2(1.5f, 1.5f), new Vector2(-1.5f, 1.5f), new Vector2(1.5f, -1.5f), new Vector2(-1.5f, -1.5f) })
             GUI.Label(new Rect(rect.x + o.x, rect.y + o.y, rect.width, rect.height), text, style);
-        style.normal.textColor = color;
+        style.normal.textColor = color; style.hover.textColor = color;
         GUI.Label(rect, text, style);
     }
 }

@@ -39,7 +39,7 @@ public class Squirrel : NetworkBehaviour
         for (int i = 0; i < renderers.Length; i++) originals[i] = renderers[i].sharedMaterials;
         var shader = Shader.Find("Universal Render Pipeline/Unlit");
         var white = shader != null ? new Material(shader) : null;
-        if (white != null) white.SetColor("_BaseColor", Color.white);
+        if (white != null) white.SetColor("_BaseColor", new Color(0.6f, 0.6f, 0.63f));
         float t = 0f; bool on = false;
         while (t < seconds)
         {

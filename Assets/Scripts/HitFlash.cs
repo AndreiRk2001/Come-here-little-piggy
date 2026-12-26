@@ -54,6 +54,7 @@ public class HitFlash : NetworkBehaviour
     private void OnHealthChanged(int previous, int now)
     {
         if (now >= previous) return;                       // only real damage: not the starting value, not healing
+        if (previous - now < 5) return;                    // a slow drain (starving) does not flash white all the time
         if (wolf != null && wolf.enabled) return;          // Pigs only
         Flash();
     }
@@ -71,7 +72,7 @@ public class HitFlash : NetworkBehaviour
             var shader = Shader.Find("Universal Render Pipeline/Unlit");
             if (shader == null) return;
             whiteMaterial = new Material(shader) { name = "HitFlashWhite", hideFlags = HideFlags.DontSave };
-            whiteMaterial.SetColor("_BaseColor", Color.white);
+            whiteMaterial.SetColor("_BaseColor", new Color(0.6f, 0.6f, 0.63f));
         }
 
         // Every visible renderer of this player (the body; the first-person camera has none).

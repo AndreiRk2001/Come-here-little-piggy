@@ -542,6 +542,8 @@ public class BuildSystem : NetworkBehaviour
                     float topBase2 = p.transform.position.y + LadderZone.Height;
                     if (bestPos.y > p.transform.position.y + 0.2f && bestPos.y < topBase2 + 0.6f && !IsLadderAt(pieces, p.transform.position.x, p.transform.position.z, topBase2)) bestPos.y = topBase2;
                 }
+                // a ladder that no wall stands next to may be at most the second of a stack (a free-standing climb is limited)
+                if (!WallBesideLadder(pieces, bestPos) && LadderStackBelow(pieces, bestPos) >= 2) return PlaceResult.TooHigh;
                 position = bestPos; level = bestLevel;
                 break;
             }
@@ -615,6 +617,34 @@ public class BuildSystem : NetworkBehaviour
     {
         var player = col.GetComponentInParent<PlayerCharacter>();
         return player != null && !player.HasChosen;
+    }
+
+    /// <summary>Is there a wall next to a ladder standing at this spot (so it leans on something)?</summary>
+    private bool WallBesideLadder(BuildingPiece[] pieces, Vector3 spot)
+    {
+        foreach (var p in pieces)
+        {
+            if (KindOf(p) != BuildCatalog.PieceKind.Wall || p.Collapsing) continue;
+            if (spot.y < p.transform.position.y - 0.2f || spot.y > p.transform.position.y + 2.7f) continue;
+            var local = Quaternion.Inverse(Quaternion.Euler(0f, YawOf(p), 0f)) * (spot - p.transform.position);
+            if (Mathf.Abs(local.x) <= 1.3f && Mathf.Abs(local.z) <= 0.9f) return true;
+        }
+        return false;
+    }
+
+    /// <summary>How many ladders are stacked directly under this spot (each one's top meets the next one's bottom).</summary>
+    private static int LadderStackBelow(BuildingPiece[] pieces, Vector3 spot)
+    {
+        int count = 0; float y = spot.y;
+        for (int guard = 0; guard < 8; guard++)
+        {
+            BuildingPiece below = null;
+            foreach (var p in pieces)
+                if (!p.Collapsing && p.ItemData != null && p.Kind == BuildCatalog.PieceKind.Ladder && Mathf.Abs(p.transform.position.x - spot.x) < 0.3f && Mathf.Abs(p.transform.position.z - spot.z) < 0.3f && Mathf.Abs(p.transform.position.y + LadderZone.Height - y) < 0.25f) { below = p; break; }
+            if (below == null) break;
+            count++; y = below.transform.position.y;
+        }
+        return count;
     }
 
     private static bool IsLadderAt(BuildingPiece[] pieces, float x, float z, float baseY)

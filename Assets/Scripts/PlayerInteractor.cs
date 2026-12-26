@@ -216,10 +216,10 @@ public class PlayerInteractor : NetworkBehaviour
 
         // what could be started right now (each has its own key)
         bool buildHammer = BuildSelected, demolishHammer = DemolishSelected;
-        ulong repairId = buildHammer && CanRepairTarget(lookPiece) ? lookPiece.NetworkObjectId : 0UL;
+        ulong repairId = CanRepairTarget(lookPiece) ? lookPiece.NetworkObjectId : 0UL;
         ulong destroyId = demolishHammer && CanDestroyTarget(lookPiece) ? lookPiece.NetworkObjectId : 0UL;
         ulong eatId = lookApple != null && lookDistance <= eatRange ? lookApple.NetworkObjectId : 0UL;
-        bool canRepair = buildHammer && CanRepairTarget(lookPiece), canDestroy = demolishHammer && CanDestroyTarget(lookPiece), canEat = lookApple != null && lookDistance <= eatRange;
+        bool canRepair = CanRepairTarget(lookPiece), canDestroy = demolishHammer && CanDestroyTarget(lookPiece), canEat = lookApple != null && lookDistance <= eatRange;
         bool canProp = demolishHammer && lookProp >= 0 && lookDistance <= destroyRange;
         ulong propId = canProp ? (ulong)lookProp : 0UL;
 
@@ -380,7 +380,7 @@ public class PlayerInteractor : NetworkBehaviour
 
         string prompt = null; Color color = Color.white;
         if (!CanAct) { /* the Wolf only sees the bar: no repair / eat prompts */ }
-        else if (BuildSelected && lookPiece != null && lookPiece.IsDamaged && lookPiece.BuilderClientId == OwnerClientId && lookDistance <= repairRange)
+        else if (lookPiece != null && lookPiece.IsDamaged && lookPiece.BuilderClientId == OwnerClientId && lookDistance <= repairRange)
         {
             RepairCost(lookPiece, out int w, out int s, out int h);
             string cost = (w > 0 ? "Wood " + w + "  " : "") + (s > 0 ? "Stone " + s + "  " : "") + (h > 0 ? "Hay " + h : "");

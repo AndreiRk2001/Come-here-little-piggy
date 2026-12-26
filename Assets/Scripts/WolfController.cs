@@ -152,15 +152,19 @@ public class WolfController : NetworkBehaviour
 
     private void Awake()
     {
+        if (GetComponent<TrunkSlide>() == null) gameObject.AddComponent<TrunkSlide>();   // nobody stays on top of a tree trunk
         controller = GetComponent<CharacterController>();
         character = GetComponent<PlayerCharacter>();
         health = GetComponent<Health>();
         attack = GetComponent<WolfAttack>();
 
-        baseHeight = controller.height;
-        baseCenterY = controller.center.y;
-        baseRadius = controller.radius;
-        if (cameraRoot != null) baseEyeY = cameraRoot.localPosition.y;
+        // the prefab body: the Pig may already have shrunk the collider (FirstPersonController.AppliedScale), so undo that first
+        float pigApplied = TryGetComponent(out FirstPersonController pigBody) ? Mathf.Max(0.1f, pigBody.AppliedScale) : 1f;
+        float feetNow = controller.center.y - controller.height * 0.5f;
+        baseHeight = controller.height / pigApplied;
+        baseCenterY = feetNow + baseHeight * 0.5f;
+        baseRadius = controller.radius / pigApplied;
+        if (cameraRoot != null) baseEyeY = feetNow + (cameraRoot.localPosition.y - feetNow) / pigApplied;
         if (playerCamera != null) baseFov = playerCamera.fieldOfView;
     }
 
@@ -178,19 +182,21 @@ public class WolfController : NetworkBehaviour
         // Stopped being the active controller: hand a pig-sized body back.
         if (controller == null) return;
 
-        controller.radius = baseRadius;
-        controller.height = baseHeight;
-        controller.center = new Vector3(controller.center.x, baseCenterY, controller.center.z);
+        float ps = TryGetComponent(out FirstPersonController pigScaleSource) ? pigScaleSource.PigScale : 1f;
+        float feet = baseCenterY - baseHeight * 0.5f, pigHeight = baseHeight * ps, pigCenterY = feet + pigHeight * 0.5f;
+        controller.radius = baseRadius * ps;
+        controller.height = pigHeight;
+        controller.center = new Vector3(controller.center.x, pigCenterY, controller.center.z);
 
         if (bodyVisual != null)
         {
-            bodyVisual.localScale = Vector3.one;
-            bodyVisual.localPosition = new Vector3(0f, baseCenterY, 0f);
+            bodyVisual.localScale = Vector3.one * ps;
+            bodyVisual.localPosition = new Vector3(0f, pigCenterY, 0f);
         }
         if (cameraRoot != null)
         {
             var p = cameraRoot.localPosition;
-            p.y = baseEyeY;
+            p.y = feet + (baseEyeY - feet) * ps;
             cameraRoot.localPosition = p;
         }
     }
@@ -260,7 +266,7 @@ public class WolfController : NetworkBehaviour
         if (Squirrels != null && Squirrels.LocalOfferOpen) return;   // choosing a perk: the view holds still too
         if (Time.time < stunUntil) return;   // stunned: the view holds still too
 
-        Vector2 delta = mouse.delta.ReadValue() * mouseSensitivity;
+        Vector2 delta = mouse.delta.ReadValue() * mouseSensitivity * GameSettings.MouseSensitivity;
 
         transform.Rotate(Vector3.up, delta.x);
 
@@ -273,7 +279,7 @@ public class WolfController : NetworkBehaviour
 
     private void HandleMovement()
     {
-        var keyboard = Keyboard.current;
+        var keyboard = IntroPopup.IsOpen ? null : Keyboard.current;   // nothing moves while the welcome pop-up is open
 
         Vector2 input = Vector2.zero;
         bool jumpPressed = false;
@@ -322,6 +328,7 @@ public class WolfController : NetworkBehaviour
         if (netSuper.Value != superActive) netSuper.Value = superActive;
         bool slowed = Time.time < slowUntil;
 
+        if (!crouchHeld && netCrouching.Value && HeadroomBlocked()) crouchHeld = true;   // stay crouched under a roof
         // Crouch (hold). Sync to other players only when it changes.
         if (netCrouching.Value != crouchHeld)
             netCrouching.Value = crouchHeld;
@@ -367,9 +374,9 @@ public class WolfController : NetworkBehaviour
         // DAY: the Wolf slides along the edge of the Forest Zone instead of crossing it (no snapping back, so no
         // rubber-banding). If it is already outside (e.g. day just began) it is left alone: the server relocates it.
         if (cycle == null) cycle = FindAnyObjectByType<DayNightCycle>();
-        if (cycle != null && cycle.WolfRestricted && cycle.Zone != null && cycle.Zone.Contains(transform.position, 0.01f))
+        if (cycle != null && cycle.WolfRestricted && cycle.Zone != null && cycle.Zone.Contains(transform.position, 0.01f, cycle.Zone.WolfInset))
         {
-            var clamped = cycle.Zone.Clamp(transform.position + delta);
+            var clamped = cycle.Zone.Clamp(transform.position + delta, cycle.Zone.WolfInset);
             delta.x = clamped.x - transform.position.x;
             delta.z = clamped.z - transform.position.z;
         }
@@ -477,12 +484,27 @@ public class WolfController : NetworkBehaviour
         GUI.DrawTexture(new Rect(rect.x, rect.y, rect.width * superBar, rect.height), white);
         GUI.color = Color.white;
         var style = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(14f * scale), alignment = TextAnchor.MiddleCenter };
-        string text = superActive ? "SUPER SPRINT" : superRecharging ? "RECHARGING" : (day ? "SUPER SPRINT READY - DOUBLE TAP SHIFT" : "SUPER SPRINT (DAY, IN THE FOREST)");
+        string text = superActive ? "TURBO" : superRecharging ? "RECHARGING" : (day ? "TURBO READY - DOUBLE TAP SHIFT" : "TURBO (DAY, IN THE FOREST)");
         style.normal.textColor = Color.black; GUI.Label(new Rect(rect.x + 1f, rect.y - 22f * scale + 1f, rect.width, 20f * scale), text, style);
         style.normal.textColor = ready ? new Color(0.7f, 0.95f, 1f) : Color.white; GUI.Label(new Rect(rect.x, rect.y - 22f * scale, rect.width, 20f * scale), text, style);
     }
 
     /// <summary>Applies the crouch pose on top of the Wolf's standing body: collider, eye height and mesh.</summary>
+    /// <summary>True if the body would hit something solid (a roof, a beam, a branch-level collider) while standing up: the player must stay crouched.</summary>
+    private bool HeadroomBlocked()
+    {
+        float feet = transform.position.y + controller.center.y - controller.height * 0.5f;
+        float radius = controller.radius * 0.95f;
+        Vector3 bottom = new Vector3(transform.position.x, feet + controller.radius + 0.05f, transform.position.z);
+        Vector3 top = new Vector3(transform.position.x, Mathf.Max(bottom.y, feet + standHeight - controller.radius), transform.position.z);
+        foreach (var c in Physics.OverlapCapsule(bottom, top, radius, ~0, QueryTriggerInteraction.Ignore))
+        {
+            if (c.transform.IsChildOf(transform) || c.isTrigger) continue;
+            return true;
+        }
+        return false;
+    }
+
     private void UpdateCrouchVisuals()
     {
         float target = netCrouching.Value || netSuper.Value ? 1f : 0f;   // the super sprint is run on four legs, as low as a crouch

@@ -30,6 +30,8 @@ public class NetworkMenu : MonoBehaviour
         var nm = NetworkManager.Singleton;
         if (nm == null) { Debug.LogError("NetworkMenu: no NetworkManager in the scene."); return; }
         if (GetComponent<GraphicsQuality>() == null) gameObject.AddComponent<GraphicsQuality>();   // the GRAPHICS presets button
+        if (GetComponent<IntroPopup>() == null) gameObject.AddComponent<IntroPopup>();   // the welcome pop-up
+        if (GetComponent<OptionsMenu>() == null) gameObject.AddComponent<OptionsMenu>();   // the Options panel (pause menu)
 
         // Reject connections beyond maxPlayers (the host counts as one).
         nm.NetworkConfig.ConnectionApproval = true;
@@ -220,12 +222,14 @@ public class NetworkMenu : MonoBehaviour
         bool matchOver = matchState != null && matchState.IsOver;     // the result screen has its own button
         var lobby = FindAnyObjectByType<DayNightCycle>();
         bool waitingLobby = lobby != null && lobby.IsSpawned && !lobby.MatchStarted;   // the lobby panel is up, not the pause menu
-        bool paused = chosen && Cursor.lockState != CursorLockMode.Locked && !buildMenuOpen && !dead && !matchOver && !waitingLobby;
+        bool paused = chosen && !IntroPopup.IsOpen && Cursor.lockState != CursorLockMode.Locked && !buildMenuOpen && !dead && !matchOver && !waitingLobby;
+        var optionsMenu = GetComponent<OptionsMenu>();
+        bool optionsOpen = optionsMenu != null && optionsMenu.Visible;   // the Options panel draws itself instead of the pause box
 
-        if (paused)
+        if (paused && !optionsOpen)
         {
             // Pause menu (Esc)
-            float pw = 260f, ph = nm.IsServer ? 225f : 170f;
+            float pw = 260f, ph = nm.IsServer ? 280f : 225f;
             var box = new Rect((Screen.width - pw) * 0.5f, (Screen.height - ph) * 0.5f, pw, ph);
             GUI.Box(box, "Paused");
             if (GUI.Button(new Rect(box.x + 20f, box.y + 40f, pw - 40f, 40f), "Resume"))
@@ -233,7 +237,8 @@ public class NetworkMenu : MonoBehaviour
                 Cursor.lockState = CursorLockMode.Locked;
                 Cursor.visible = false;
             }
-            float by = box.y + 95f;
+            if (GUI.Button(new Rect(box.x + 20f, box.y + 95f, pw - 40f, 40f), "Options") && optionsMenu != null) optionsMenu.Open();
+            float by = box.y + 150f;
             if (nm.IsServer)
             {
                 // host only: start a fresh match for everybody (no reconnecting)

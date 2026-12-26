@@ -449,18 +449,52 @@ public class ForestGenerator : MonoBehaviour
         colliderHolder.transform.SetParent(transform, false); // one static object carries every trunk collider
         colliderHolder.isStatic = true;
 
+        // The trunk is a column that ends in a steep cone (not a rounded top): nobody can stand on top of a trunk, so nobody can
+        // climb a stone, step on a trunk and end up in a tree where the Wolf cannot reach. Trees that look alike share one mesh.
+        var shared = new Dictionary<long, Mesh>();
         for (int i = 0; i < positions.Count; i++)
         {
             var tv = variants[variantOf[i]];
             float radius = radii[i];
             float height = Mathf.Max(tv.trunkHeight * scales[i].y, radius * 2f);
+            long key = (long)Mathf.RoundToInt(radius * 10f) * 1000L + Mathf.RoundToInt(height * 10f);
+            if (!shared.TryGetValue(key, out Mesh mesh)) { mesh = BuildTrunkMesh(Mathf.RoundToInt(radius * 10f) / 10f, Mathf.RoundToInt(height * 10f) / 10f); shared[key] = mesh; trunkMeshes.Add(mesh); }
 
-            var capsule = colliderHolder.AddComponent<CapsuleCollider>();
-            capsule.direction = 1; // Y axis
-            capsule.radius = radius;
-            capsule.height = height;
-            capsule.center = new Vector3(positions[i].x, height * 0.5f, positions[i].y);
+            var go = new GameObject("Trunk");
+            go.transform.SetParent(colliderHolder.transform, false);
+            go.transform.localPosition = new Vector3(positions[i].x, 0f, positions[i].y);
+            go.isStatic = true;
+            var mc = go.AddComponent<MeshCollider>();
+            mc.convex = true; mc.sharedMesh = mesh;
         }
+    }
+
+    private readonly List<Mesh> trunkMeshes = new List<Mesh>();
+
+    /// <summary>A column of the given radius and height with a steep cone on top (65 degrees, steeper than what a character can stand on).</summary>
+    private static Mesh BuildTrunkMesh(float radius, float height)
+    {
+        const int sides = 12;
+        float coneHeight = radius * 2.2f;
+        var vertices = new Vector3[sides * 2 + 1];
+        for (int i = 0; i < sides; i++)
+        {
+            float a = i * Mathf.PI * 2f / sides; float x = Mathf.Cos(a) * radius, z = Mathf.Sin(a) * radius;
+            vertices[i] = new Vector3(x, 0f, z); vertices[sides + i] = new Vector3(x, height, z);
+        }
+        vertices[sides * 2] = new Vector3(0f, height + coneHeight, 0f);
+        var tris = new List<int>();
+        for (int i = 0; i < sides; i++)
+        {
+            int n = (i + 1) % sides;
+            tris.Add(i); tris.Add(sides + i); tris.Add(n);                    // the wall
+            tris.Add(n); tris.Add(sides + i); tris.Add(sides + n);
+            tris.Add(sides + i); tris.Add(sides * 2); tris.Add(sides + n);   // the cone
+            tris.Add(i); tris.Add(n); tris.Add(0);                           // the bottom (a fan; the collider is convex anyway)
+        }
+        var mesh = new Mesh { name = "TrunkColliderMesh" };
+        mesh.vertices = vertices; mesh.triangles = tris.ToArray();
+        return mesh;
     }
 
     private void ReleaseRuntimeObjects()
@@ -469,6 +503,8 @@ public class ForestGenerator : MonoBehaviour
         createdMaterials.Clear();
         batches = new Batch[0];
         if (colliderHolder != null) { DestroyInstance(colliderHolder); colliderHolder = null; }
+        foreach (var tm in trunkMeshes) DestroyInstance(tm);
+        trunkMeshes.Clear();
     }
 
     private static void DestroyInstance(Object obj)

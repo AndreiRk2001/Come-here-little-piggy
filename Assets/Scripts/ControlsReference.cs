@@ -65,7 +65,7 @@ public static class ControlsReference
             if (player.TryGetComponent(out PlayerInteractor interactor))
             {
                 interact.entries.Add(new Entry("1 / 2 / 3 / mouse wheel", "Choose the slot: 1 = BUILD, 2 = DEMOLISH, 3 = STONES (not made yet)"));
-                interact.entries.Add(new Entry("R (hold, slot 1)", "Repair your damaged piece (half its cost)"));
+                interact.entries.Add(new Entry("R (hold)", "Repair your damaged piece (half its cost), no tool needed"));
                 interact.entries.Add(new Entry("Left mouse (hold, slot 2)", "Demolish your own piece or scenery, no refund"));
             }
             sections.Add(interact);

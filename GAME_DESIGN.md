@@ -14,7 +14,7 @@ Feelings to aim for
 
 ## 2. Match
 - 4 players (1 Wolf + 3 Pigs), lobby with character choice and a start vote. If everybody picks a Pig, one is drawn as the Wolf. [done]
-- Day 300 s + night 300 s, repeating; sunset in the last 15 s, fog gone in the last 5 s. [done]
+- Day 300 s + night 180 s (3 min), repeating; sunset in the last 15 s, fog gone in the last 5 s. [done]
 - A match lasts about 3 days/nights (~30 min) when the Wolf starves. [done, by the rules below]
 - Ending: result screen, play again / leave. [done]
 
@@ -50,7 +50,7 @@ Feelings to aim for
 ## 6. World
 - 142 x 142 m: a round irregular plain inside a forest. Border: fences, trees and stones, four trails ending at closed gates, hills beyond. Props (carts, camps, barrels, rocks) are placed by hand in the scene. [done]
 - Day/night lighting, ambience, heartbeat toward dusk. [done]
-- **Cave** [done, first version]: the cave mouth stands on the first trail in the forest; walking into it teleports you to a closed room far outside the playable area (bed with the **wolf fur**, table with the **pickaxe**, rocks to hide behind, bones and chains); a glowing doorway takes you back out. Pigs and the Wolf can enter at any moment (one entrance). The fur: one per day (first Pig to take it), worn 60 s as a cape, the Wolf sees its wearer only within 2 m. The pickaxe: one per match, its owner gathers stone 40% faster. Drop with G / pick up with E, and what the Wolf gains there, are still open.
+- **Cave** [done, first version]: the cave mouth stands on the first trail in the forest; walking into it teleports you to a closed room far outside the playable area (bed with the **wolf fur**, table with the **pickaxe**, rocks to hide behind, bones and chains); a glowing doorway takes you back out. Pigs and the Wolf can enter at any moment (one entrance). The fur: one per day (first Pig to take it), 60 s of wear as a cape that is put on and off with slot 4 (the time only runs while worn); the Wolf sees its wearer see-through, hardly at 3 m and clearer the closer it gets. The pickaxe: one per match, its owner gathers stone 40% faster. Drop with G / pick up with E, and what the Wolf gains there, are still open.
 
 ## 7. Open questions
 - Win condition when Pigs compete: today the Pigs only win together (by the Wolf dying).

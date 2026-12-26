@@ -49,21 +49,25 @@ public class ForestZone : MonoBehaviour
     }
     public Vector2 Center => center;
 
+    [Tooltip("During the day the Wolf is kept this many metres inside the forest side of the border, so its eyes stay behind the whole band of fog and it cannot look out across the plain (the band is centred on the border).")]
+    [SerializeField] private float wolfInset = 2.4f;
+    public float WolfInset => wolfInset;
+
     /// <summary>True if the point (ground plane only) is inside the zone, allowing "tolerance" metres of slack.</summary>
-    public bool Contains(Vector3 point, float tolerance = 0f)
+    public bool Contains(Vector3 point, float tolerance = 0f, float inset = 0f)
     {
         float dx = point.x - center.x, dz = point.z - center.y;
         if (Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dz)) > outerHalfExtent + tolerance) return false;
-        return Mathf.Sqrt(dx * dx + dz * dz) >= PlainRadiusAt(point) - tolerance;
+        return Mathf.Sqrt(dx * dx + dz * dz) >= PlainRadiusAt(point) + inset - tolerance;
     }
 
     /// <summary>The closest point of the zone to this point (height is kept).</summary>
-    public Vector3 Clamp(Vector3 point)
+    public Vector3 Clamp(Vector3 point, float inset = 0f)
     {
         float dx = Mathf.Clamp(point.x - center.x, -outerHalfExtent, outerHalfExtent);
         float dz = Mathf.Clamp(point.z - center.y, -outerHalfExtent, outerHalfExtent);
         float r = Mathf.Sqrt(dx * dx + dz * dz);
-        float inner = PlainRadiusAt(new Vector3(center.x + dx, 0f, center.y + dz));
+        float inner = PlainRadiusAt(new Vector3(center.x + dx, 0f, center.y + dz)) + inset;
         if (r < inner)
         {
             if (r < 1e-4f) { dx = 1f; dz = 0f; r = 1f; }

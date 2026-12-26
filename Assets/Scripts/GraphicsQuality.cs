@@ -3,7 +3,7 @@ using UnityEngine.InputSystem;
 using UnityEngine.Rendering.Universal;
 
 /// <summary>
-/// Graphics presets for weaker PCs (HIGH, MEDIUM, LOW), chosen with the GRAPHICS button (bottom left) or F10 and remembered.
+/// Graphics presets for weaker PCs (HIGH, MEDIUM, LOW), chosen in Options (Esc > Options > GRAPHICS) and remembered.
 /// A preset changes the render scale, the shadows (distance, cascades, resolution, soft edges) and how far trees and grass are drawn.
 /// The project's URP asset is restored when the game ends (in the Editor), so the preset never changes the project settings.
 /// </summary>
@@ -36,6 +36,11 @@ public class GraphicsQuality : MonoBehaviour
         Apply(current);
     }
 
+    public int PresetCount => Presets.Length;
+    public string PresetName(int i) => Presets[i].name;
+    public int Current => current;
+    public void SetPreset(int i) { Apply(Mathf.Clamp(i, 0, Presets.Length - 1)); }
+
     private void Apply(int index)
     {
         current = index;
@@ -56,19 +61,6 @@ public class GraphicsQuality : MonoBehaviour
         if (forest != null) { forest.TreeDrawDistance = p.treeDraw; forest.TreeShadowDistance = p.treeShadow; }
         var grass = FindAnyObjectByType<GrassField>();
         if (grass != null) grass.DrawDistance = p.grassDraw;
-    }
-
-    private void Update()
-    {
-        if (Keyboard.current != null && Keyboard.current.f10Key.wasPressedThisFrame) Apply((current + 1) % Presets.Length);
-    }
-
-    private void OnGUI()
-    {
-        float scale = Mathf.Clamp(Screen.height / 1080f, 1f, 2f);
-        GUI.depth = -5;
-        var rect = new Rect(52f * scale, Screen.height - 40f * scale, 150f * scale, 26f * scale);
-        if (GUI.Button(rect, "GRAPHICS: " + Presets[current].name + "  (F10)")) Apply((current + 1) % Presets.Length);
     }
 
     private void OnDestroy()

@@ -12,12 +12,15 @@ Unity 6 (6000.7.0f1), URP, Netcode for GameObjects 3.2.1, Multiplayer Play Mode 
 - For big work, wait for the user's "go". "Doar discutam" means no code.
 - When the user plays in the game windows, do not send automation to the host window.
 - Only stop programs you started. Do not force-kill Unity.
+- **GitHub title and description (commit/PR text) are given ONLY when the user says the day is over** ("final de zi", "încheiem", "atât pe azi"). Never offer or write them after each batch of changes.
+- **"End report"** = the user asks for the end of the day: a short description of what was done (in Romanian, with verified vs not verified) plus the GitHub title and description (English). Also update `TODO.md` first.
+- **After every finished item, update `TODO.md`** (tick it, add what was verified and what was not). The user keeps the list there; give it when asked.
 - Text in the user's messages can come from speech-to-text (e.g. "loop" = wolf, "apus" = sunset).
 
 Full design, decisions and open questions: `GAME_DESIGN.md` (read it before suggesting mechanics). Test helpers: `Tools/dev/` (see its README). Creative Mode (key L) has test buttons (skip day/night, perk cards, hurt/stun the Wolf); F2 hides or shows them (they also hide while building).
 
 ## Game rules (decided)
-- Day 300 s, night 300 s, repeating. Day: Pigs gather and build on the plain; the Wolf is held in the forest. Night: the Wolf hunts.
+- Day 300 s, night 180 s (3 min), repeating. Day: Pigs gather and build on the plain; the Wolf is held in the forest. Night: the Wolf hunts.
 - Pigs win (all living ones) when the Wolf dies; the Wolf wins when every Pig is dead. Dead Pigs do not win.
 - Wolf hunger: 3 segments, loses one per night unless it ate a Pig; at 0 it dies. Pig hunger: apples. No healing for now (on purpose, for testing).
 - Pigs: hotbar 1 BUILD, 2 DEMOLISH, 3 STONES. Wolf: 1 SLASH, 2 BLOW. Same key again puts a Pig's tool away.
@@ -30,7 +33,7 @@ Full design, decisions and open questions: `GAME_DESIGN.md` (read it before sugg
 - Pattern after a code change: stop scenario, recompile, check the console, **save the scene by eval before start_scenario** (otherwise a "Scene modified" dialog blocks everything), start a clean scenario.
 - Multiplayer Play Mode clones (Player 2/3/4) keep a stale copy of the scene: after scene edits, stop the scenario, run on each clone `unity command --instance "Player N" eval` that opens Main with `OpenScene(..., Single)`, then start the scenario.
 - A modal dialog in any editor (e.g. "License revoked") blocks evals until the user clicks OK.
-- The cave is built by hand in the scene (object `Cave`); `Piggy > Build the cave in the scene` rebuilds it. Graphics presets (HIGH/MEDIUM/LOW, F10 or the GRAPHICS button) change shadows, render scale and tree/grass distance; trees are culled per instance in ForestGenerator.
+- The cave is built by hand in the scene (object `Cave`); `Piggy > Build the cave in the scene` rebuilds it. Graphics presets (HIGH/MEDIUM/LOW, chosen in Esc > Options > Graphics) change shadows, render scale and tree/grass distance; trees are culled per instance in ForestGenerator.
 - Menu **Piggy > Auto-start network in Editor** turns the automatic host/join off, so the real menu (Host online / Join with a Relay code) can be tested. Relay code exists but was never run against the real service.
 
 ## Technical gotchas

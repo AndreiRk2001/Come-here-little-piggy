@@ -279,6 +279,24 @@ public class AppleTrees : NetworkBehaviour
         fallen.Add(apple);
     }
 
+    /// <summary>Does the aim ray pass close to a hanging apple? (Apples have no colliders, so a thrown stone would aim past them at whatever is behind.)</summary>
+    public bool TryAimApple(Ray ray, float maxDistance, out Vector3 point, out float distance)
+    {
+        point = default; distance = float.MaxValue;
+        if (!built || NetworkManager == null) return false;
+        double now = NetworkManager.ServerTime.Time;
+        for (int i = 0; i < slots.Count; i++)
+        {
+            if (now < slots[i].epoch) continue;
+            Vector3 wp = slots[i].worldPosition;
+            float t = Vector3.Dot(wp - ray.origin, ray.direction);
+            if (t < 1f || t > maxDistance || t >= distance) continue;
+            if (Vector3.Distance(wp, ray.origin + ray.direction * t) > 0.5f) continue;   // close enough to the crosshair
+            distance = t; point = wp;
+        }
+        return distance < float.MaxValue;
+    }
+
     /// <summary>Server only: a stone touches a hanging apple (ripe or not): it falls. Returns true if one fell.</summary>
     public bool ServerKnockDown(Vector3 point, float radius)
     {

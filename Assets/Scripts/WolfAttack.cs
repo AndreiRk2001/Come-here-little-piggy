@@ -73,9 +73,9 @@ public class WolfAttack : NetworkBehaviour
     [SerializeField] private float blowMinChargeSeconds = 0.35f;
     [SerializeField] private float blowCooldown = 6f;
     [Tooltip("How far a full breath reaches, metres (a short one reaches about half).")]
-    [SerializeField] private float blowLengthMetres = 9f;
+    [SerializeField] private float blowLengthMetres14 = 11.5f;   // slant length; the far circle stays 10.25 m ahead on the axis
     [Tooltip("Half of the opening angle of the cone: wider = a bigger area is covered (the length stays the same).")]
-    [SerializeField] private float blowConeDegrees = 49f;   // the far circle is 15% wider than with 45 degrees (tan 49 = 1.15)
+    [SerializeField] private float blowConeSpread7 = 27f;   // the far circle radius is 15% smaller: 5.2 m (was 6.14 m), tan 27 = 0.51
     [Tooltip("How long one blow lasts, seconds: it keeps pushing and hurting while it blows.")]
     [SerializeField] private float blowSustainSeconds = 3f;
     
@@ -126,6 +126,7 @@ public class WolfAttack : NetworkBehaviour
         // Only the owning client of a Wolf that is in play (character chosen, cursor locked / not paused).
         if (!IsSpawned || !IsOwner || !wolf.enabled) return;
         if (character != null && !character.HasChosen) return;
+        UpdateBlowProbe(); UpdateRangeRings();   // F5 and F4 test views work whether or not the cursor is locked
         if (Cursor.lockState != CursorLockMode.Locked) return;
 
         var mouse = Mouse.current;
@@ -304,6 +305,80 @@ public class WolfAttack : NetworkBehaviour
 
     public int Damage => hitDamage;
 
+    // ------------------------------------------------------------------ F4: spheres around the Wolf that show the slash range (testing)
+    private LineRenderer[] rangeRings;   // 2 spheres x 3 rings
+    private Material rangeMaterial;
+    private const int RingPoints = 64;
+
+    /// <summary>Radius of the slash sphere: the claws are placed slashForward from the eye, so everything the three boxes can touch is within this distance of the eye.</summary>
+    public float SlashSphereRadius()
+    {
+        Vector3 eye = AttackOrigin(); Vector3 direction = transform.forward; Quaternion rotation = Quaternion.LookRotation(direction, Vector3.up);
+        Vector3 center = eye + direction * slashForward; float reach = slashForward; Vector3 half = HitboxSize * 0.5f;
+        for (int i = 0; i < 3; i++)
+        {
+            GetPiece(i, center, rotation, out Vector3 pos, out Quaternion rot);
+            for (int c = 0; c < 8; c++)
+            {
+                Vector3 corner = pos + rot * new Vector3((c & 1) == 0 ? -half.x : half.x, (c & 2) == 0 ? -half.y : half.y, (c & 4) == 0 ? -half.z : half.z);
+                reach = Mathf.Max(reach, Vector3.Distance(corner, eye));
+            }
+        }
+        return reach;
+    }
+
+    private void UpdateRangeRings()
+    {
+        var kb = Keyboard.current;
+        if (kb != null && kb.f4Key.wasPressedThisFrame)
+        {
+            if (rangeRings != null) { foreach (var r in rangeRings) if (r != null) Destroy(r.gameObject); rangeRings = null; }
+            else
+            {
+                if (rangeMaterial == null) { var shader = Shader.Find("Universal Render Pipeline/Unlit"); if (shader != null) rangeMaterial = new Material(shader); }
+                rangeRings = new LineRenderer[6];
+                Color[] colours = { new Color(1f, 0.25f, 0.2f, 1f), new Color(1f, 0.9f, 0.2f, 1f) };   // red: the claws; yellow: the close zone
+                for (int k = 0; k < 6; k++)
+                {
+                    var go = new GameObject(k < 3 ? "SlashRangeSphere" : "SlashCloseSphere");
+                    var lr = go.AddComponent<LineRenderer>();
+                    lr.loop = true; lr.positionCount = RingPoints; lr.widthMultiplier = 0.05f; lr.useWorldSpace = true;
+                    lr.sharedMaterial = rangeMaterial; lr.startColor = lr.endColor = colours[k / 3];
+                    lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; lr.receiveShadows = false;
+                    rangeRings[k] = lr;
+                }
+            }
+        }
+        if (rangeRings == null) return;
+        // red sphere: around the eye (the claws swing from there); yellow sphere: the close zone around the body
+        Vector3[] centres = { AttackOrigin(), transform.position };
+        float[] radii = { SlashSphereRadius(), proximityRadius };
+        for (int k = 0; k < 6; k++)
+        {
+            int sphere = k / 3, axis = k % 3;   // axis 0: flat ring, 1 and 2: the two upright rings
+            for (int i = 0; i < RingPoints; i++)
+            {
+                float a = i * Mathf.PI * 2f / RingPoints, c = Mathf.Cos(a) * radii[sphere], s = Mathf.Sin(a) * radii[sphere];
+                Vector3 offset = axis == 0 ? new Vector3(c, 0f, s) : axis == 1 ? new Vector3(c, s, 0f) : new Vector3(0f, s, c);
+                if (rangeRings[k] != null) rangeRings[k].SetPosition(i, centres[sphere] + offset);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ F5: a test cone that shows the size of the blow (testing)
+    private BlowCone probeCone;
+    /// <summary>True while the F5 test cone is shown.</summary>
+    public bool BlowProbeOn => probeCone != null;
+    private void UpdateBlowProbe()
+    {
+        var kb = Keyboard.current;
+        if (kb != null && kb.f5Key.wasPressedThisFrame)
+        {
+            if (probeCone != null) { Destroy(probeCone.gameObject); probeCone = null; }
+            else probeCone = BlowCone.SpawnProbe(wolf.EyePosition, wolf.LookDirection, blowLengthMetres14, blowConeSpread7, new Color(1f, 0.85f, 0.2f, 0.28f), wolf);
+        }
+    }
+
     // ------------------------------------------------------------------ the blow (slot 2)
 
     private bool blowCharging;
@@ -376,7 +451,7 @@ public class WolfAttack : NetworkBehaviour
             Vector3 chest = p.transform.position + Vector3.up * 0.2f;   // the transform is the middle of the body (about 1.1 m above the feet)
             if (pig.IsHiding && bushesForBlow != null && pig.HiddenBush >= 0 && pig.HiddenBush < bushesForBlow.BushCount) { var bc = bushesForBlow.Centres[pig.HiddenBush]; chest = new Vector3(bc.x, p.transform.position.y, bc.y); }   // a hidden Pig counts where its bush is
             Vector3 to = chest - mouth; float distance = to.magnitude;
-            if (distance > range || distance < 0.05f || Vector3.Angle(direction, to) > blowConeDegrees) continue;
+            if (distance > range || distance < 0.05f || Vector3.Angle(direction, to) > blowConeSpread7) continue;
             if (Physics.Raycast(mouth, to / distance, out RaycastHit block, distance, ~0, QueryTriggerInteraction.Ignore) && block.collider.GetComponentInParent<FirstPersonController>() != pig) continue;
             Vector3 away = new Vector3(to.x, 0f, to.z); if (away.sqrMagnitude < 0.01f) away = new Vector3(direction.x, 0f, direction.z);
             if (pig.IsHiding)   // a Pig in a bush is thrown out and the bush is blown away
@@ -390,13 +465,31 @@ public class WolfAttack : NetworkBehaviour
             pig.ServerPushTarget(away.normalized * blowPushMetresPerSecond * strength);   // a gentle, gradual drift away from the Wolf
         }
 
+        // BUSHES: every empty bush inside the cone (and not behind something solid) is blown away too, so it cannot hide a Pig any more.
+        // A bush with a Pig in it was already handled above (the Pig is thrown out and the bush goes with it).
+        if (bushesForBlow != null)
+        {
+            var blownProps = FindAnyObjectByType<DemolishedProps>();
+            for (int b = 0; b < bushesForBlow.BushCount && blownProps != null; b++)
+            {
+                if (bushesForBlow.IsRemoved(b)) continue;
+                Vector2 bc2 = bushesForBlow.Centres[b];
+                if (Mathf.Abs(bc2.x - mouth.x) > range || Mathf.Abs(bc2.y - mouth.z) > range) continue;   // cheap test first
+                Vector3 target = new Vector3(bc2.x, 0.6f, bc2.y); Vector3 toBush = target - mouth; float dBush = toBush.magnitude;
+                if (dBush > range || dBush < 0.05f || Vector3.Angle(direction, toBush) > blowConeSpread7) continue;
+                if (Physics.Raycast(mouth, toBush / dBush, out RaycastHit blockBush, Mathf.Max(0f, dBush - 0.4f), ~0, QueryTriggerInteraction.Ignore) && !blockBush.collider.transform.IsChildOf(transform)) continue;
+                if (bushesForBlow.IsOccupied(b)) continue;   // last, because it is the slow test (a Pig inside was handled above)
+                blownProps.ServerRemoveBush(b);
+            }
+        }
+
         // BUILDINGS: a grid of rays through the cone; the first piece each ray meets takes its share of the damage in this step
         var hit = new HashSet<BuildingPiece>();
         var basis = Quaternion.LookRotation(direction);
         for (int yi = -2; yi <= 2; yi++)
             for (int pi = -2; pi <= 2; pi++)
             {
-                Vector3 ray = basis * Quaternion.Euler(pi * blowConeDegrees * 0.45f, yi * blowConeDegrees * 0.45f, 0f) * Vector3.forward;
+                Vector3 ray = basis * Quaternion.Euler(pi * blowConeSpread7 * 0.45f, yi * blowConeSpread7 * 0.45f, 0f) * Vector3.forward;
                 if (!Physics.Raycast(mouth, ray, out RaycastHit h2, range, ~0, QueryTriggerInteraction.Ignore)) continue;
                 var piece = h2.collider.GetComponentInParent<BuildingPiece>();
                 if (piece != null) hit.Add(piece);
@@ -424,7 +517,7 @@ public class WolfAttack : NetworkBehaviour
         direction.Normalize(); charge = Mathf.Clamp01(charge);
         if ((eye - AttackOrigin()).magnitude > maxOriginError) eye = AttackOrigin();
         blowMouth = MouthFrom(eye, direction); blowDirection = direction; blowChargeNow = charge;
-        blowLengthMetresNow = Mathf.Lerp(blowLengthMetres * 0.5f, blowLengthMetres, charge);
+        blowLengthMetresNow = Mathf.Lerp(blowLengthMetres14 * 0.5f, blowLengthMetres14, charge);
         blowEnd = Time.time + blowSustainSeconds; blowNextTick = Time.time; blowCarry.Clear();
         ShowBlowRpc(blowMouth, direction, blowLengthMetresNow);
     }
@@ -432,7 +525,7 @@ public class WolfAttack : NetworkBehaviour
     [Rpc(SendTo.Everyone)]
     private void ShowBlowRpc(Vector3 mouth, Vector3 direction, float range)
     {
-        BlowCone.Spawn(mouth, direction, range, blowConeDegrees, blowSustainSeconds + 0.3f, blowTint, wolf);   // the cone turns with the Wolf
+        BlowCone.Spawn(mouth, direction, range, blowConeSpread7, blowSustainSeconds + 0.3f, blowTint, wolf);   // the cone turns with the Wolf
     }
 
     private void OnGUI()

@@ -142,16 +142,45 @@ public class FirstPersonController : NetworkBehaviour
 
     private void Awake()
     {
+        if (GetComponent<TrunkSlide>() == null) gameObject.AddComponent<TrunkSlide>();   // nobody stays on top of a tree trunk
         controller = GetComponent<CharacterController>();
         character = GetComponent<PlayerCharacter>();
         health = GetComponent<Health>();
 
-        standHeight = controller.height;
-        standCenterY = controller.center.y;
+        // the body as the prefab has it (the Wolf works out its own size from this too)
+        origHeight = controller.height; origCenterY = controller.center.y; origRadius = controller.radius;
+        standHeight = origHeight;
+        standCenterY = origCenterY;
         if (cameraRoot != null) standEyeY = cameraRoot.localPosition.y;
+        origEyeY = standEyeY;
         if (playerCamera != null) baseFov = playerCamera.fieldOfView;
 
         ApplyControlState(false);
+    }
+
+    [Header("Size")]
+    [Tooltip("The Pig is this fraction of the prefab body (model, collider and eye height). 0.9 = 10% smaller.")]
+    [SerializeField] private float pigBodyScale = 0.9f;
+    private float origHeight, origCenterY, origRadius, origEyeY, appliedScale = 1f;
+    /// <summary>The Pig body size as a fraction of the prefab body.</summary>
+    public float PigScale => pigBodyScale;
+    /// <summary>The fraction that is applied to the collider right now (1 before the Pig body was first applied).</summary>
+    public float AppliedScale => appliedScale;
+
+    private void OnEnable() { ApplyPigBody(); }
+
+    /// <summary>Gives the collider, the eye height and the model the Pig size; the feet stay where they are.</summary>
+    private void ApplyPigBody()
+    {
+        if (controller == null) return;
+        float feet = origCenterY - origHeight * 0.5f;
+        standHeight = origHeight * pigBodyScale;
+        standCenterY = feet + standHeight * 0.5f;
+        standEyeY = feet + (origEyeY - feet) * pigBodyScale;
+        controller.radius = origRadius * pigBodyScale;
+        controller.height = standHeight;
+        controller.center = new Vector3(controller.center.x, standCenterY, controller.center.z);
+        appliedScale = pigBodyScale;
     }
 
     public override void OnNetworkSpawn()
@@ -249,7 +278,7 @@ public class FirstPersonController : NetworkBehaviour
         var mouse = Mouse.current;
         if (mouse == null) return;
 
-        Vector2 delta = mouse.delta.ReadValue() * mouseSensitivity * (ZoomHeld ? zoomLookFactor : 1f);
+        Vector2 delta = mouse.delta.ReadValue() * mouseSensitivity * GameSettings.MouseSensitivity * (ZoomHeld ? zoomLookFactor : 1f);
 
         transform.Rotate(Vector3.up, delta.x);
 
@@ -275,37 +304,108 @@ public class FirstPersonController : NetworkBehaviour
     public bool IsHiding => IsSpawned && hiddenBush.Value >= 0;
 
     // ---- the wolf fur (cave): worn for a while; the Wolf sees its wearer only from close
-    private readonly NetworkVariable<double> furUntil = new NetworkVariable<double>(0d);
+    // worn: furWornUntil is the server time when it runs out (0 = not worn); stowed: furLeft is what is left. The time only runs while it is worn.
+    private readonly NetworkVariable<double> furWornUntil = new NetworkVariable<double>(0d);
+    private readonly NetworkVariable<float> furLeft = new NetworkVariable<float>(0f);
     private readonly NetworkVariable<bool> hasPickaxe = new NetworkVariable<bool>(false);
-    [Tooltip("The Wolf can see a Pig that wears the fur only from this close, metres.")]
-    [SerializeField] private float furSeeDistance = 2f;
-    public bool FurActive => IsSpawned && NetworkManager != null && NetworkManager.ServerTime.Time < furUntil.Value;
-    public float FurRemaining => FurActive ? (float)(furUntil.Value - NetworkManager.ServerTime.Time) : 0f;
+    [Tooltip("The Wolf can see a Pig that wears the fur only from this close, metres: it is hardly visible at the edge and clearer the closer the Wolf gets.")]
+    [SerializeField] private float furRevealDistance = 3f;
+    public bool FurActive => IsSpawned && NetworkManager != null && furWornUntil.Value > 0d && NetworkManager.ServerTime.Time < furWornUntil.Value;
+    /// <summary>Seconds of fur time left (worn or stowed).</summary>
+    public float FurRemaining => !IsSpawned ? 0f : FurActive ? (float)(furWornUntil.Value - NetworkManager.ServerTime.Time) : furLeft.Value;
+    /// <summary>The Pig owns the fur (it has time left): the FUR slot is shown.</summary>
+    public bool HasFurItem => FurRemaining > 0.05f;
     public bool HasPickaxe => IsSpawned && hasPickaxe.Value;
-    public void ServerGiveFur(float seconds) { if (IsServer) furUntil.Value = NetworkManager.ServerTime.Time + seconds; }
+    public void ServerGiveFur(float seconds) { if (IsServer) { furLeft.Value = 0f; furWornUntil.Value = NetworkManager.ServerTime.Time + seconds; } }   // taken: put on at once
+
+    /// <summary>Owner: puts the fur on or takes it off (the 4th slot). The time only runs while it is on.</summary>
+    public void RequestToggleFur() { if (IsOwner && IsSpawned) ToggleFurRpc(); }
+
+    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+    private void ToggleFurRpc()
+    {
+        double now = NetworkManager.ServerTime.Time;
+        if (FurActive) { furLeft.Value = (float)(furWornUntil.Value - now); furWornUntil.Value = 0d; }
+        else if (furLeft.Value > 0.05f) { furWornUntil.Value = now + furLeft.Value; furLeft.Value = 0f; }
+    }
+
+    private void ServerFurTick()
+    {
+        if (furWornUntil.Value > 0d && NetworkManager.ServerTime.Time >= furWornUntil.Value) { furWornUntil.Value = 0d; furLeft.Value = 0f; }   // used up
+    }
     public void ServerGivePickaxe() { if (IsServer) hasPickaxe.Value = true; }
 
-    private Renderer[] furRenderers; private bool furHidden;
+    private Renderer[] furRenderers;
+    private bool[] furWasEnabled;
+    private Material[][] furOriginals; private Material[][] furGhosts; private UnityEngine.Rendering.ShadowCastingMode[] furShadows;
+    private bool furFading;
 
-    /// <summary>On the Wolf's screen a Pig in the fur disappears unless it is close.</summary>
+    /// <summary>
+    /// On the Wolf's screen a Pig in the fur is see-through: almost invisible at the edge of the reveal distance and clearer the closer the
+    /// Wolf is. Every other player sees it normally.
+    /// </summary>
     private void UpdateFurVisibility()
     {
-        bool hide = false;
+        float visibility = 1f; bool fade = false;
         if (FurActive && NetworkManager.LocalClient != null && NetworkManager.LocalClient.PlayerObject != null)
         {
             var local = NetworkManager.LocalClient.PlayerObject;
             if (local != gameObject && local.TryGetComponent(out WolfController wolf) && wolf.IsActiveWolf)
-                hide = Vector3.Distance(local.transform.position, transform.position) > furSeeDistance;
+            {
+                fade = true;
+                visibility = Mathf.Clamp01(1f - Vector3.Distance(local.transform.position, transform.position) / Mathf.Max(0.5f, furRevealDistance));
+            }
         }
-        if (hide == furHidden) return;
-        furHidden = hide;
-        if (furRenderers == null || hide) furRenderers = GetComponentsInChildren<Renderer>(true);
-        foreach (var r in furRenderers) if (r != null) r.enabled = !hide;
+        if (ServerFurTickDue()) ServerFurTick();
+        if (!fade) { if (furFading) EndFurFade(); return; }
+        if (!furFading) BeginFurFade();
+        for (int i = 0; i < furRenderers.Length; i++)
+        {
+            var r = furRenderers[i]; if (r == null) continue;
+            r.enabled = furWasEnabled[i] && visibility > 0.02f;   // never switch on a part that was off (the old capsule body is hidden on purpose)
+            foreach (var m in furGhosts[i]) if (m != null && m.HasProperty("_BaseColor")) { var c = m.GetColor("_BaseColor"); c.a = visibility * visibility; m.SetColor("_BaseColor", c); }   // squared: the far part stays very faint
+        }
+    }
+
+    private bool ServerFurTickDue() => IsServer && IsSpawned;
+
+    private void BeginFurFade()
+    {
+        furFading = true;
+        furRenderers = GetComponentsInChildren<Renderer>(true);
+        furWasEnabled = new bool[furRenderers.Length]; for (int w = 0; w < furRenderers.Length; w++) furWasEnabled[w] = furRenderers[w].enabled;
+        furOriginals = new Material[furRenderers.Length][]; furGhosts = new Material[furRenderers.Length][]; furShadows = new UnityEngine.Rendering.ShadowCastingMode[furRenderers.Length];
+        for (int i = 0; i < furRenderers.Length; i++)
+        {
+            var r = furRenderers[i]; furOriginals[i] = r.sharedMaterials; furShadows[i] = r.shadowCastingMode;
+            var ghosts = new Material[furOriginals[i].Length];
+            for (int k = 0; k < ghosts.Length; k++)
+            {
+                if (furOriginals[i][k] == null) continue;
+                var g = new Material(furOriginals[i][k]);   // a see-through copy
+                g.SetFloat("_Surface", 1f); g.SetFloat("_Blend", 0f); g.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha); g.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha); g.SetFloat("_ZWrite", 0f);
+                g.SetOverrideTag("RenderType", "Transparent"); g.EnableKeyword("_SURFACE_TYPE_TRANSPARENT"); g.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+                ghosts[k] = g;
+            }
+            furGhosts[i] = ghosts; r.sharedMaterials = ghosts; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        }
+    }
+
+    private void EndFurFade()
+    {
+        furFading = false;
+        for (int i = 0; i < furRenderers.Length; i++)
+        {
+            var r = furRenderers[i]; if (r == null) continue;
+            r.sharedMaterials = furOriginals[i]; r.shadowCastingMode = furShadows[i]; r.enabled = furWasEnabled[i];
+            foreach (var g in furGhosts[i]) if (g != null) Destroy(g);
+        }
     }
 
     /// <summary>World height of the soles of the feet (the transform is at the middle of the body).</summary>
     private float FeetY => transform.position.y + controller.center.y - controller.height * 0.5f;
 
+    private float ladderLetGoUntil, ladderEdgeHold;
     private LadderZone ignoredLadder;
     /// <summary>While near a ladder this Pig walks through its rails (so it can climb and step off at the top).</summary>
     private void SetIgnoredLadder(LadderZone ladder)
@@ -414,7 +514,7 @@ public class FirstPersonController : NetworkBehaviour
 
     private void HandleMovement()
     {
-        var keyboard = Keyboard.current;
+        var keyboard = IntroPopup.IsOpen ? null : Keyboard.current;   // nothing moves while the welcome pop-up is open
 
         Vector2 input = Vector2.zero;
         bool jumpPressed = false;
@@ -443,7 +543,7 @@ public class FirstPersonController : NetworkBehaviour
         }
 
         // LADDER: next to a ladder (inside its zone) W climbs up and S climbs down; at the top W steps onto the roof; Space lets go
-        var ladder = FindLadder();
+        var ladder = Time.time < ladderLetGoUntil ? null : FindLadder();   // right after letting go the ladder is not grabbed again
         SetIgnoredLadder(ladder);
         if (ladder == null) climbing = false;
         else
@@ -460,8 +560,11 @@ public class FirstPersonController : NetworkBehaviour
                 {
                     float across = Vector3.Dot(transform.position - ladder.transform.position, ladder.transform.right);
                     float side = -input.x * climbSideSpeed;   // you face the wall: D is to the right of YOU (the ladder's own right is the other way)
-                    if ((side > 0f && across < 0.4f) || (side < 0f && across > -0.4f)) move += ladder.transform.right * side;
+                    bool atEdge = (side > 0f && across >= 0.4f) || (side < 0f && across <= -0.4f);
+                    if (!atEdge) { move += ladder.transform.right * side; ladderEdgeHold = 0f; }
+                    else if ((ladderEdgeHold += Time.deltaTime) > 0.3f) { climbing = false; ladderLetGoUntil = Time.time + 0.6f; ladderEdgeHold = 0f; verticalVelocity = -1f; return; }   // held against the edge: let go and fall
                 }
+                else ladderEdgeHold = 0f;
                 verticalVelocity = 0f;
                 controller.Move(move * Time.deltaTime);
                 if (down && controller.isGrounded) climbing = false;
@@ -469,6 +572,7 @@ public class FirstPersonController : NetworkBehaviour
             }
         }
 
+        if (!crouchHeld && netCrouching.Value && HeadroomBlocked()) crouchHeld = true;   // stay crouched under a roof: standing up would push the body through it
         // Crouch (hold). Sync to other players only when it changes.
         if (netCrouching.Value != crouchHeld)
             netCrouching.Value = crouchHeld;
@@ -505,6 +609,21 @@ public class FirstPersonController : NetworkBehaviour
         controller.Move(velocity * Time.deltaTime);
     }
 
+    /// <summary>True if the body would hit something solid (a roof, a beam, a branch-level collider) while standing up: the player must stay crouched.</summary>
+    private bool HeadroomBlocked()
+    {
+        float feet = transform.position.y + controller.center.y - controller.height * 0.5f;
+        float radius = controller.radius * 0.95f;
+        Vector3 bottom = new Vector3(transform.position.x, feet + controller.radius + 0.05f, transform.position.z);
+        Vector3 top = new Vector3(transform.position.x, Mathf.Max(bottom.y, feet + standHeight - controller.radius), transform.position.z);
+        foreach (var c in Physics.OverlapCapsule(bottom, top, radius, ~0, QueryTriggerInteraction.Ignore))
+        {
+            if (c.transform.IsChildOf(transform) || c.isTrigger) continue;
+            return true;
+        }
+        return false;
+    }
+
     /// <summary>Smoothly applies the crouch pose to the collider, eye height and body mesh.</summary>
     private void UpdateCrouchVisuals()
     {
@@ -536,7 +655,7 @@ public class FirstPersonController : NetworkBehaviour
         {
             // With the two-legged model the body is never squashed: it stays full size and bends its knees (CharacterAnimator).
             bool modelBuilt = TryGetComponent(out CharacterModel model) && model.Active;
-            bodyVisual.localScale = modelBuilt ? Vector3.one : new Vector3(1f, factor, 1f);
+            bodyVisual.localScale = modelBuilt ? Vector3.one * pigBodyScale : new Vector3(1f, factor, 1f);
             bodyVisual.localPosition = new Vector3(0f, modelBuilt ? standCenterY : standCenterY - drop, 0f);
         }
     }

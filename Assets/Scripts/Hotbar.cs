@@ -60,13 +60,18 @@ public class Hotbar : MonoBehaviour
         configured = true; wolf = isWolf; Selected = 0;
     }
 
+    /// <summary>The Wolf cannot change its tool while it fills its breath or blows.</summary>
+    private bool SlotLocked { get { if (!wolf) return false; var wa = GetComponent<WolfAttack>(); return wa != null && (wa.IsChargingBlow || wa.IsBlowing); } }
+
     public void Select(int index)
     {
+        if (SlotLocked) return;
         if (index >= 0 && index < Slots.Length) Selected = index;
     }
 
     private void Press(int index)
     {
+        if (SlotLocked) return;
         if (index >= Slots.Length) return;
         if (!wolf && Selected == index) { Selected = -1; LastPressed = index; Presses++; return; }   // the same key again puts the tool away: nothing in the hand, nothing highlighted
         Selected = index; LastPressed = index; Presses++;
@@ -96,7 +101,12 @@ public class Hotbar : MonoBehaviour
             if (kb.digit1Key.wasPressedThisFrame) Press(0);
             if (kb.digit2Key.wasPressedThisFrame) Press(1);
             if (kb.digit3Key.wasPressedThisFrame) Press(2);
-            if (kb.digit4Key.wasPressedThisFrame) Press(3);
+            if (kb.digit4Key.wasPressedThisFrame)
+            {
+                var furPig = !wolf ? GetComponent<FirstPersonController>() : null;
+                if (furPig != null && furPig.HasFurItem) furPig.RequestToggleFur();   // slot 4: put the wolf fur on or take it off
+                else Press(3);
+            }
         }
         HandleStones(menuOpen);
         if (menuOpen) return;
@@ -104,7 +114,7 @@ public class Hotbar : MonoBehaviour
         if (mouse != null)
         {
             float wheel = mouse.scroll.ReadValue().y;
-            if (Mathf.Abs(wheel) > 0.1f)
+            if (Mathf.Abs(wheel) > 0.1f && !SlotLocked)
             {
                 int n = Slots.Length;
                 Selected = ((Selected + (wheel < 0f ? 1 : -1)) % n + n) % n;   // wheel down = next, wheel up = previous, around the ends
@@ -169,8 +179,11 @@ public class Hotbar : MonoBehaviour
     /// </summary>
     private static Vector3 AimDirection(Vector3 origin, Transform cam, float speed, float gravity)
     {
-        if (!Physics.Raycast(cam.position, cam.forward, out var hit, 60f, ~0, QueryTriggerInteraction.Ignore)) return cam.forward;   // nothing there (the sky): throw straight along the crosshair
-        Vector3 target = hit.point;
+        bool wall = Physics.Raycast(cam.position, cam.forward, out var hit, 60f, ~0, QueryTriggerInteraction.Ignore);
+        Vector3 target = wall ? hit.point : default;
+        var trees = FindAnyObjectByType<AppleTrees>();   // an apple under the crosshair is the target (it has no collider: the ray would pass through it)
+        if (trees != null && trees.TryAimApple(new Ray(cam.position, cam.forward), wall ? hit.distance : 60f, out Vector3 applePoint, out float _)) { target = applePoint; wall = true; }
+        if (!wall) return cam.forward;   // nothing there (the sky): throw straight along the crosshair
         Vector3 d = target - origin; var flat = new Vector3(d.x, 0f, d.z); float dx = flat.magnitude, dy = d.y;
         if (dx < 1.5f || Vector3.Dot(d, cam.forward) < 0.3f) return cam.forward;   // the target is (almost) at your feet or behind the start of the throw: just throw ahead
         float v2 = speed * speed, disc = v2 * v2 - gravity * (gravity * dx * dx + 2f * dy * v2);
@@ -199,10 +212,65 @@ public class Hotbar : MonoBehaviour
 
     // ---------------------------------------------------------------- the tool in your own view (the body is invisible to its owner)
 
+    // ---- the Wolf's paw in its own view (a slash sweeps it across the screen, so you see how far and where the claws go)
+    private GameObject viewPaw; private float pawT = -1f; private WolfAttack pawSource; private Material pawFur, pawClaw;
+    private const float PawSeconds = 0.26f;
+
+    private void OnPawSlash() { pawT = 0f; }
+
+    private void UpdatePaw()
+    {
+        if (pawSource == null) { pawSource = GetComponent<WolfAttack>(); if (pawSource != null) pawSource.Slashed += OnPawSlash; }
+        bool idle = SlashSelected;   // with the claws selected the paw rests at the bottom right
+        if (!idle && pawT < 0f) { if (viewPaw != null && viewPaw.activeSelf) viewPaw.SetActive(false); return; }
+        if (viewPaw == null) CreatePaw();
+        viewPaw.SetActive(true);
+        Vector3 rest = new Vector3(0.52f, -0.62f + Mathf.Sin(Time.time * 1.6f) * 0.008f, 0.95f); float restTilt = 12f;
+        if (pawT < 0f) { viewPaw.transform.localPosition = rest; viewPaw.transform.localRotation = Quaternion.Euler(0f, 0f, restTilt); return; }
+        pawT += Time.deltaTime;
+        float k = pawT / PawSeconds;
+        if (k >= 1.4f) { pawT = -1f; return; }
+        Vector3 pos; float tilt;
+        if (k < 1f)   // the claw swipe: from the bottom right, in an arc, across the view to the left
+        {
+            float e = k * k * (3f - 2f * k);
+            pos = new Vector3(Mathf.Lerp(rest.x, -0.62f, e), Mathf.Lerp(rest.y, -0.28f, e) + Mathf.Sin(e * Mathf.PI) * 0.3f, rest.z);
+            tilt = Mathf.Lerp(restTilt, 80f, e);
+        }
+        else   // back to rest
+        {
+            float e = Mathf.SmoothStep(0f, 1f, (k - 1f) / 0.4f);
+            pos = Vector3.Lerp(new Vector3(-0.62f, -0.28f, rest.z), rest, e); tilt = Mathf.Lerp(80f, restTilt, e);
+        }
+        viewPaw.transform.localPosition = pos; viewPaw.transform.localRotation = Quaternion.Euler(0f, 0f, tilt);
+    }
+
+    private void CreatePaw()
+    {
+        var temp = GameObject.CreatePrimitive(PrimitiveType.Cylinder); var cylinder = temp.GetComponent<MeshFilter>().sharedMesh; Destroy(temp);
+        var model = GetComponent<CharacterModel>();
+        pawFur = model != null ? model.MakeToolMaterial(new Color(0.9f, 0.9f, 0.92f)) : null; pawClaw = model != null ? model.MakeToolMaterial(new Color(0.06f, 0.06f, 0.08f)) : null;
+        viewPaw = new GameObject("ViewPaw") { hideFlags = HideFlags.DontSave };
+        viewPaw.transform.SetParent(viewCamera.transform, false);
+        void Piece(Vector3 pos, Vector3 scale, Vector3 euler, Material material)
+        {
+            var go = new GameObject("Part") { hideFlags = HideFlags.DontSave };
+            go.transform.SetParent(viewPaw.transform, false); go.transform.localPosition = pos; go.transform.localScale = scale; go.transform.localRotation = Quaternion.Euler(euler);
+            go.AddComponent<MeshFilter>().sharedMesh = cylinder;
+            var mr = go.AddComponent<MeshRenderer>(); mr.sharedMaterial = material; mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; mr.receiveShadows = false;
+        }
+        // the arm comes up from the bottom of the screen, the paw is on top with three claws pointing up
+        Piece(new Vector3(0f, -0.4f, 0f), new Vector3(0.2f, 0.36f, 0.2f), Vector3.zero, pawFur);              // the arm
+        Piece(new Vector3(0f, 0.0f, 0f), new Vector3(0.27f, 0.08f, 0.22f), Vector3.zero, pawFur);             // the paw
+        for (int i = -1; i <= 1; i++) Piece(new Vector3(i * 0.085f, 0.18f, 0f), new Vector3(0.032f, 0.12f, 0.032f), new Vector3(0f, 0f, -i * 9f), pawClaw);   // three claws
+        viewPaw.SetActive(false);
+    }
+
     private void UpdateViewmodel()
     {
         bool pig = !wolf;
         if (viewCamera == null) viewCamera = GetComponentInChildren<Camera>(true);
+        if (wolf && viewCamera != null) UpdatePaw();   // the Wolf's own view: a paw that sweeps across the screen when it slashes
         if (!pig || viewCamera == null) { if (viewBuild != null) viewBuild.SetActive(false); if (viewSledge != null) viewSledge.SetActive(false); if (viewStone != null) viewStone.SetActive(false); return; }
         if (viewBuild == null) CreateViewmodels();
         if (viewBuild == null) return;
@@ -290,6 +358,10 @@ public class Hotbar : MonoBehaviour
         if (viewSledge != null) Destroy(viewSledge);
         if (viewStone != null) Destroy(viewStone);
         if (capMat2 != null) Destroy(capMat2);
+        if (viewPaw != null) Destroy(viewPaw);
+        if (pawFur != null) Destroy(pawFur);
+        if (pawClaw != null) Destroy(pawClaw);
+        if (pawSource != null) pawSource.Slashed -= OnPawSlash;
         if (viewMaterial != null) Destroy(viewMaterial);
         if (dark != null) Destroy(dark);
         if (steel != null) Destroy(steel);
@@ -309,7 +381,10 @@ public class Hotbar : MonoBehaviour
         }
         var slots = Slots;
         float w = 150f * scale, h = 52f * scale, gap = 8f * scale;
-        float total = slots.Length * w + (slots.Length - 1) * gap;
+        var furOwner = !wolf ? GetComponent<FirstPersonController>() : null;
+        bool showFur = furOwner != null && furOwner.HasFurItem;
+        int shown = slots.Length + (showFur ? 1 : 0);
+        float total = shown * w + (shown - 1) * gap;
         float x0 = (Screen.width - total) * 0.5f, y = Screen.height - h - 14f * scale;
         numberStyle.fontSize = Mathf.RoundToInt(15f * scale); labelStyle.fontSize = Mathf.RoundToInt(19f * scale); noteStyle.fontSize = Mathf.RoundToInt(11f * scale);
         var prev = GUI.color;
@@ -344,10 +419,24 @@ public class Hotbar : MonoBehaviour
             GUI.Label(new Rect(0f, Screen.height * 0.5f + 40f * scale, Screen.width, 30f * scale), hintText, noteStyle);
             noteStyle.alignment = TextAnchor.LowerCenter;
         }
-        if (!wolf && pigController != null && (pigController.FurActive || pigController.HasPickaxe))   // what the cave gave this Pig
+        if (showFur)   // the 4th slot: the wolf fur (not a tool: it is put on and taken off)
+        {
+            var fr = new Rect(x0 + slots.Length * (w + gap), y, w, h);
+            bool worn = furOwner.FurActive;
+            GUI.color = worn ? new Color(0.65f, 0.8f, 1f, 0.95f) : new Color(0f, 0f, 0f, 0.55f); GUI.DrawTexture(fr, Texture2D.whiteTexture);
+            GUI.color = worn ? new Color(0.05f, 0.1f, 0.15f, 0.9f) : new Color(0.1f, 0.1f, 0.1f, 0.85f); GUI.DrawTexture(new Rect(fr.x + 2f, fr.y + 2f, fr.width - 4f, fr.height - 4f), Texture2D.whiteTexture);
+            GUI.color = Color.white;
+            numberStyle.normal.textColor = worn ? new Color(0.7f, 0.85f, 1f) : new Color(0.75f, 0.75f, 0.75f);
+            GUI.Label(new Rect(fr.x + 8f * scale, fr.y + 4f * scale, 30f * scale, 22f * scale), "4", numberStyle);
+            labelStyle.normal.textColor = worn ? Color.white : new Color(0.85f, 0.85f, 0.85f);
+            GUI.Label(new Rect(fr.x, fr.y + 4f * scale, fr.width, fr.height - 12f * scale), "FUR", labelStyle);
+            noteStyle.normal.textColor = new Color(0.7f, 0.78f, 0.85f);
+            GUI.Label(new Rect(fr.x, fr.y, fr.width, fr.height - 3f * scale), (worn ? "worn  " : "stowed  ") + Mathf.CeilToInt(furOwner.FurRemaining) + " s", noteStyle);
+        }
+        if (!wolf && pigController != null && pigController.HasPickaxe)   // what the cave gave this Pig
         {
             noteStyle.fontSize = Mathf.RoundToInt(16f * scale); noteStyle.alignment = TextAnchor.MiddleLeft; noteStyle.normal.textColor = new Color(0.85f, 0.9f, 1f);
-            string text = (pigController.FurActive ? "WOLF FUR  " + Mathf.CeilToInt(pigController.FurRemaining) + " s   " : "") + (pigController.HasPickaxe ? "PICKAXE" : "");
+            string text = pigController.HasPickaxe ? "PICKAXE" : "";
             GUI.Label(new Rect(14f * scale, Screen.height - 120f * scale, 500f * scale, 26f * scale), text, noteStyle);
             noteStyle.alignment = TextAnchor.LowerCenter;
         }
