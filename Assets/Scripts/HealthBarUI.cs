@@ -2,7 +2,7 @@ using UnityEngine;
 
 /// <summary>
 /// Draws the local player's status bars in the bottom-right corner (IMGUI, like the rest of the project's UI),
-/// stacked from the bottom: Health (red), Hunger above it, and for a Pig the Apple buff above the Hunger bar.
+/// stacked from the bottom: Health (red), Hunger above it, and above that the buffs panel.
 ///  - Wolf hunger: 3 separate orange segments.
 ///  - Pig hunger: one continuous bar (golden green, clearly not the red of Health).
 ///  - Apple buff: a thin horizontal bar that empties from the left towards the right.
@@ -16,7 +16,6 @@ public class HealthBarUI : MonoBehaviour
     [SerializeField] private float barHeight = 28f;
     [SerializeField] private float margin = 24f;
     [SerializeField] private float hungerHeight = 22f;
-    [SerializeField] private float buffHeight = 12f;
     [SerializeField] private float barGap = 6f;
 
     // Bright red for the HP you have; darker red at ~60% opacity for the HP you lost.
@@ -45,6 +44,7 @@ public class HealthBarUI : MonoBehaviour
 
     private void OnGUI()
     {
+        if (LobbyHud.Waiting) return;   // no bars in the lobby
         if (health == null || !health.IsSpawned || !health.IsOwner) return;
         if (character != null && !character.HasChosen) return; // hidden on the character-selection screen
 
@@ -66,7 +66,7 @@ public class HealthBarUI : MonoBehaviour
         if (labelStyle == null)
             labelStyle = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
         labelStyle.fontSize = Mathf.RoundToInt(16f * scale);
-        labelStyle.normal.textColor = Color.white;
+        labelStyle.normal.textColor = Color.white; labelStyle.hover.textColor = labelStyle.normal.textColor;
         GUI.Label(bar, health.Current + " / " + health.Max, labelStyle);
 
         float top = bar.y;
@@ -80,18 +80,14 @@ public class HealthBarUI : MonoBehaviour
             else DrawContinuous(hungerBar, hunger.PigFraction);
         }
 
-        // ---- Apple buff, directly above Hunger (Pigs only; only while it is running)
-        if (buff != null && buff.IsSpawned && buff.IsActive && (hunger == null || !hunger.IsWolf))
-        {
-            var buffBar = new Rect(bar.x, top - gap - buffHeight * scale, w, buffHeight * scale);
-            GUI.color = BuffEmpty;
-            GUI.DrawTexture(buffBar, Texture2D.whiteTexture);
-            // It empties from the left towards the right: what is left stays at the right-hand end.
-            float f = buff.Fraction;
-            GUI.color = BuffColor;
-            GUI.DrawTexture(new Rect(buffBar.xMax - buffBar.width * f, buffBar.y, buffBar.width * f, buffBar.height), Texture2D.whiteTexture);
-            GUI.color = Color.white;
-        }
+        // ---- the buffs panel (a button, and the list of what is active), directly above Hunger
+        BuffsPanel.Draw(gameObject, bar.xMax, top - gap, scale);
+    }
+
+    private void Update()
+    {
+        if (health != null && health.IsSpawned && health.IsOwner && (character == null || character.HasChosen) && UnityEngine.InputSystem.Keyboard.current != null && UnityEngine.InputSystem.Keyboard.current.vKey.wasPressedThisFrame && Cursor.lockState == CursorLockMode.Locked)
+            BuffsPanel.Toggle();   // V opens or closes the panel (the button needs the mouse)
     }
 
     private static void DrawContinuous(Rect bar, float fraction)

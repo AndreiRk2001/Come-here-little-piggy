@@ -35,7 +35,9 @@ Feelings to aim for
 - Hide in bushes (E), only the ears show. [done]
 - Stones can also knock hanging apples down (ripe or not); only a ripe apple can be eaten, an unripe one is lost. Apples fall by themselves every 45-90 s. [done]
 - Hunger: 100 / 750 s, apples +25%; at 0 it drains HP over 30 s. [done]
-- No healing for now, on purpose, for testing. A later idea: slow healing while hidden in a bush. [open]
+- Healing: a Pig eats a rare healing flower (hold E): 10 HP, 1 per second, not at once. At most 3 flowers on the map, first ones in the last minute of day 1, then they grow back at random times anywhere on the plain or in the forest (never in the cave). The Wolf heals 1 HP per squirrel eaten. [done]
+- Apple buff: 10% faster wood gathering for 15 s (before: stone). [done]
+- Squirrels: only 3 perk offers per day, the others only heal; they stay out of the fog band. [done]
 - Sabotage between Pigs (a wooden lasso that stuns, a trap hidden under hay): to explore. [open]
 - Pig upgrades (unlock traps, speed, faster or cheaper building). [decided, not built]
 
@@ -63,3 +65,4 @@ Feelings to aim for
 Core mechanics without which it is not this game: **building against destruction, the day/night timer with the Wolf's hunger, survival (hiding and running).**
 Postponed until a real playtest: the cave and fur, trap/lasso, Pig upgrades, spectator, Q/E training minigame (cut), claw sharpening for stone.
 MVP: 4 real players online (lobby, days and nights, a winner, play again), Pigs can hurt the Wolf, dead Pigs spectate, the Wolf has something to do by day, tested once with four people.
+

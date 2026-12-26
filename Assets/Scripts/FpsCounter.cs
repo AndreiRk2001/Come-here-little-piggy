@@ -36,9 +36,9 @@ public class FpsCounter : MonoBehaviour
         string text = $"{fps:0} FPS  ({frameMs:0.0} ms)";
         var rect = new Rect(11f, 11f, 300f, 30f);
 
-        style.normal.textColor = Color.black;   // drop shadow for readability
+        style.normal.textColor = Color.black; style.hover.textColor = style.normal.textColor;   // drop shadow for readability
         GUI.Label(rect, text, style);
-        style.normal.textColor = fps >= 55f ? Color.green : (fps >= 30f ? Color.yellow : Color.red);
+        style.normal.textColor = fps >= 55f ? Color.green : (fps >= 30f ? Color.yellow : Color.red); style.hover.textColor = style.normal.textColor;
         rect.x -= 1f; rect.y -= 1f;
         GUI.Label(rect, text, style);
     }

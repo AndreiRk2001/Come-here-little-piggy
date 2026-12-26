@@ -169,6 +169,7 @@ public class ResourceGatherer : NetworkBehaviour
 
     private void OnGUI()
     {
+        if (LobbyHud.Waiting) return;
         if (!IsSpawned || !IsOwner) return;
         if (character != null && !character.HasChosen) return;
         if (Cursor.lockState != CursorLockMode.Locked) return;   // hidden while paused

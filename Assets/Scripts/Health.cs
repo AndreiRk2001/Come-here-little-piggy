@@ -49,12 +49,45 @@ public class Health : NetworkBehaviour
 
     private void OnCurrentChanged(int previous, int now) => Changed?.Invoke(previous, now);
 
+    // ---- healing (server): instant, or spread over time (a healing flower: 10 HP at 1 HP per second)
+    private readonly NetworkVariable<int> healLeft = new NetworkVariable<int>(0);
+    private float healCarry, healPerSecond = 1f;
+    /// <summary>Hit points that are still to be healed over time (shown in the buffs panel).</summary>
+    public int HealLeft => healLeft.Value;
+
+    /// <summary>Server only. Heals at once (never above the maximum). Returns what was really healed.</summary>
+    public int ServerHeal(int amount)
+    {
+        if (!IsServer || !IsSpawned || amount <= 0 || current.Value <= 0) return 0;
+        int before = current.Value; current.Value = Mathf.Min(maxHealth, before + amount); return current.Value - before;
+    }
+
+    /// <summary>Server only. Adds "total" hit points to heal, "perSecond" of them every second.</summary>
+    public void ServerHealOverTime(int total, float perSecond)
+    {
+        if (!IsServer || !IsSpawned || total <= 0 || current.Value <= 0) return;
+        healLeft.Value += total; healPerSecond = Mathf.Max(0.1f, perSecond);
+    }
+
+    private void Update()
+    {
+        if (!IsServer || !IsSpawned || healLeft.Value <= 0) return;
+        if (current.Value <= 0) { healLeft.Value = 0; return; }
+        if (current.Value >= maxHealth) return;   // already full: the rest waits
+        healCarry += healPerSecond * Time.deltaTime;
+        int whole = Mathf.Min(Mathf.FloorToInt(healCarry), healLeft.Value);
+        if (whole <= 0) return;
+        healCarry -= whole; healLeft.Value -= whole;
+        current.Value = Mathf.Min(maxHealth, current.Value + whole);
+    }
+
     /// <summary>Server only. Brings a dead player back with full health. No invulnerability is granted.</summary>
     public void ServerRevive()
     {
         if (!IsServer || !IsSpawned) return;
         deathCause.Value = (byte)DeathCause.None;
         current.Value = maxHealth;
+        healLeft.Value = 0; healCarry = 0f;
     }
 
     /// <summary>Server only. Removes hit points (never below 0). Returns the damage actually applied.</summary>

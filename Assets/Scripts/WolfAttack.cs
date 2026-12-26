@@ -63,8 +63,9 @@ public class WolfAttack : NetworkBehaviour
     [SerializeField] private float hitMarkSeconds = 0.2f;
     [Tooltip("On a hit the camera look freezes for this long (a tiny hit-stop). Movement is never affected.")]
     [SerializeField] private float hitStopSeconds = 0.04f;
-    [SerializeField] private float shakeMagnitude = 0.05f;
-    [SerializeField] private float shakeSeconds = 0.12f;
+    [Tooltip("The camera shake when a slash hits (a Pig, a building piece or a squirrel): how far the camera moves (metres) and for how long.")]
+    [SerializeField] private float hitShakeMagnitude = 0.1f;
+    [SerializeField] private float hitShakeSeconds = 0.2f;
 
     [Header("Blow (slot 2): hold the left mouse button to fill the breath, release to blow")]
     [Tooltip("Seconds of holding that give the full breath.")]
@@ -80,11 +81,13 @@ public class WolfAttack : NetworkBehaviour
     [SerializeField] private float blowSustainSeconds = 3f;
     
     [SerializeField] private float blowPushMetresPerSecond = 0.8f;
+    [Tooltip("Damage of a full breath to a Pig that stays in the cone for the whole blow (5 HP over 3 s, about 1.7 HP per second). It is the Wolf's tool against Pigs that throw stones from behind the fog.")]
+    [SerializeField] private float blowTotalPigDamage = 5f;
     [Tooltip("Damage of a full breath to a building piece over the whole blow. Hay takes all of it, wood 40%, stone nothing.")]
     [SerializeField] private float blowTotalBuildingDamage = 30f;
     [SerializeField] private float blowWoodShare = 0.4f;
     [SerializeField] private float blowStoneShare = 0f;
-    [SerializeField] private Color blowTint = new Color(0.9f, 0.95f, 1f, 0.08f);   // half as opaque as before
+    [SerializeField] private Color blowTintSoft = new Color(0.9f, 0.95f, 1f, 0.056f);   // 30% less opaque than before (0.08)
 
     [Header("Reach")]
     [Tooltip("Nothing farther than this from the Wolf's chest can be hit by the claws, whatever the boxes touch.")]
@@ -165,7 +168,7 @@ public class WolfAttack : NetworkBehaviour
     private void HitConfirmRpc(bool slow)
     {
         hitMarkUntil = Time.time + hitMarkSeconds;
-        if (wolf != null) { wolf.FreezeLook(hitStopSeconds); wolf.Shake(shakeMagnitude, shakeSeconds); if (slow) wolf.SlowDown(); }   // a landed hit on a Pig slows the Wolf for a moment, so the Pig can run
+        if (wolf != null) { wolf.FreezeLook(hitStopSeconds); wolf.Shake(hitShakeMagnitude, hitShakeSeconds); if (slow) wolf.SlowDown(); }   // a landed hit on a Pig slows the Wolf for a moment, so the Pig can run
     }
 
     // ------------------------------------------------------------------ server
@@ -219,6 +222,8 @@ public class WolfAttack : NetworkBehaviour
             if (!Reachable(col, origin, target.gameObject)) return false;       // too far, or behind a tree / wall
             alreadyHit.Add(target);
             int dealt = target.TakeDamage(PerkedDamage(), DeathCause.Wolf);
+            if (dealt > 0 && target.IsAlive && target.TryGetComponent(out FirstPersonController hidingPig) && hidingPig.IsHiding)   // a Pig hit in a bush is thrown out of it, away from the blow
+                hidingPig.ServerKnockOutOfBush(target.transform.position - transform.position, 1f);
             if (dealt > 0) hitPlayer = true;
             // The Wolf ate a Pig: that (and only that) restores one Hunger segment.
             if (dealt > 0 && !target.IsAlive && TryGetComponent(out Hunger ownHunger)) ownHunger.ServerFeedWolf();
@@ -283,7 +288,7 @@ public class WolfAttack : NetworkBehaviour
                     }
                 }
             }
-            if (nearestSquirrel != null) squirrelManager.ServerEaten(nearestSquirrel);
+            if (nearestSquirrel != null) { squirrelManager.ServerEaten(nearestSquirrel); wolf.ServerCancelTurbo(); hitSomething = true; }   // a squirrel is a hit too: the hit marker and the shake   // a squirrel caught in the turbo sprint stops it
         }
 
         if (closestPiece != null && !hitPlayer)   // one thing per hit: if a Pig was hit, the wall is not
@@ -413,12 +418,14 @@ public class WolfAttack : NetworkBehaviour
     private float blowEnd, blowNextTick, blowLengthMetresNow, blowChargeNow;
     private Vector3 blowMouth, blowDirection;
     private readonly Dictionary<BuildingPiece, float> blowCarry = new Dictionary<BuildingPiece, float>();
+    private readonly Dictionary<Health, float> blowPigCarry = new Dictionary<Health, float>();
+    private float blowPrevTick;
 
     /// <summary>Server: a stone hit the Wolf while it was filling or blowing its breath: the breath stops and the cooldown starts.</summary>
     public void ServerCancelBlow()
     {
         if (!IsServer) return;
-        if (Time.time < blowEnd) { blowEnd = 0f; blowCarry.Clear(); lastServerBlow = Time.time; }
+        if (Time.time < blowEnd) { blowEnd = 0f; blowCarry.Clear(); blowPigCarry.Clear(); lastServerBlow = Time.time; }
         CancelBlowRpc();
     }
 
@@ -431,13 +438,16 @@ public class WolfAttack : NetworkBehaviour
 
     private void ServerBlowTick()
     {
-        if (Time.time >= blowEnd) { if (blowCarry.Count > 0) blowCarry.Clear(); return; }
+        if (Time.time >= blowEnd + 0.15f) { if (blowCarry.Count > 0) blowCarry.Clear(); blowPigCarry.Clear(); return; }   // one last step after the end closes the final interval
         if (Time.time < blowNextTick) return;
         float step = 0.1f; blowNextTick = Time.time + step;
         float charge = blowChargeNow, range = blowLengthMetresNow;
         // the breath follows where the Wolf looks (its synchronised yaw and pitch), for the whole blow
         Vector3 direction = wolf.SyncedLookDirection; Vector3 mouth = MouthFrom(wolf.EyePosition, direction);
-        float ticks = Mathf.Max(1f, blowSustainSeconds / step);
+        // the damage follows the REAL time of the blow (never more than blowSustainSeconds), so a full blow always gives the full total
+        float tickFrom = Mathf.Min(blowPrevTick, blowEnd), tickTo = Mathf.Min(Time.time, blowEnd);
+        float dt = Mathf.Max(0f, tickTo - tickFrom); blowPrevTick = Time.time;
+        float share01 = dt / Mathf.Max(0.1f, blowSustainSeconds);
         Physics.SyncTransforms();
 
         var bushesForBlow = FindAnyObjectByType<BushField>();
@@ -463,6 +473,19 @@ public class WolfAttack : NetworkBehaviour
             }
             float strength = Mathf.Lerp(0.5f, 1f, charge) * Mathf.Lerp(1f, 0.55f, distance / range);
             pig.ServerPushTarget(away.normalized * blowPushMetresPerSecond * strength);   // a gentle, gradual drift away from the Wolf
+            if (p.TryGetComponent(out Health pigHealth))   // and it hurts a little: the total over the whole blow, in small parts (a stone thrower behind the fog has no safe place)
+            {
+                blowPigCarry.TryGetValue(pigHealth, out float pigCarry);
+                pigCarry += blowTotalPigDamage * Mathf.Lerp(0.5f, 1f, charge) * share01;
+                int pigWhole = Mathf.FloorToInt(pigCarry + 0.001f);
+                if (pigWhole > 0)
+                {
+                    pigCarry -= pigWhole;
+                    int dealtByBreath = pigHealth.TakeDamage(pigWhole, DeathCause.Wolf);
+                    if (dealtByBreath > 0 && !pigHealth.IsAlive && TryGetComponent(out Hunger wolfHunger)) wolfHunger.ServerFeedWolf();   // a Pig that dies of the breath feeds the Wolf too
+                }
+                blowPigCarry[pigHealth] = pigCarry;
+            }
         }
 
         // BUSHES: every empty bush inside the cone (and not behind something solid) is blown away too, so it cannot hide a Pig any more.
@@ -498,7 +521,7 @@ public class WolfAttack : NetworkBehaviour
         {
             float share = piece.PieceMaterial == BuildCatalog.PartMaterial.Hay ? 1f : piece.PieceMaterial == BuildCatalog.PartMaterial.Wood ? blowWoodShare : blowStoneShare;
             blowCarry.TryGetValue(piece, out float carry);
-            carry += blowTotalBuildingDamage * Mathf.Lerp(0.5f, 1f, charge) * share / ticks;   // the total over the whole blow, in small parts
+            carry += blowTotalBuildingDamage * Mathf.Lerp(0.5f, 1f, charge) * share * share01;   // the total over the whole blow, in small parts
             int whole = Mathf.FloorToInt(carry);
             if (whole > 0) { piece.ServerDamage(whole, true); carry -= whole; }   // quiet: no white flash on every step of the breath
             blowCarry[piece] = carry;
@@ -518,18 +541,19 @@ public class WolfAttack : NetworkBehaviour
         if ((eye - AttackOrigin()).magnitude > maxOriginError) eye = AttackOrigin();
         blowMouth = MouthFrom(eye, direction); blowDirection = direction; blowChargeNow = charge;
         blowLengthMetresNow = Mathf.Lerp(blowLengthMetres14 * 0.5f, blowLengthMetres14, charge);
-        blowEnd = Time.time + blowSustainSeconds; blowNextTick = Time.time; blowCarry.Clear();
+        blowEnd = Time.time + blowSustainSeconds; blowNextTick = Time.time; blowPrevTick = Time.time; blowCarry.Clear(); blowPigCarry.Clear();
         ShowBlowRpc(blowMouth, direction, blowLengthMetresNow);
     }
 
     [Rpc(SendTo.Everyone)]
     private void ShowBlowRpc(Vector3 mouth, Vector3 direction, float range)
     {
-        BlowCone.Spawn(mouth, direction, range, blowConeSpread7, blowSustainSeconds + 0.3f, blowTint, wolf);   // the cone turns with the Wolf
+        BlowCone.Spawn(mouth, direction, range, blowConeSpread7, blowSustainSeconds + 0.3f, blowTintSoft, wolf);   // the cone turns with the Wolf
     }
 
     private void OnGUI()
     {
+        if (LobbyHud.Waiting) return;
         if (!blowCharging || !IsSpawned || !IsOwner) return;
         float scale = Mathf.Clamp(Screen.height / 1080f, 1f, 2f);
         GUI.depth = -12;

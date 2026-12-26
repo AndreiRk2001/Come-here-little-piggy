@@ -51,9 +51,9 @@ public class GrassField : MonoBehaviour
     [Header("Colours (multiplied with the source material's colour)")]
     [SerializeField] private Color[] shades =
     {
-        new Color(0.80f, 0.95f, 0.70f),
-        new Color(0.95f, 1.00f, 0.80f),
-        new Color(0.68f, 0.86f, 0.62f),
+        new Color(1.92f, 0.88f, 0.49f),   // light, warm yellow-green (0.55, 0.80, 0.24)
+        new Color(1.40f, 0.75f, 0.41f),   // mid (0.40, 0.68, 0.20)
+        new Color(0.98f, 0.61f, 0.37f),   // dark (0.28, 0.55, 0.18)
     };
 
     private const int MaxInstancesPerCall = 1023;

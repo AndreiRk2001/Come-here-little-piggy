@@ -45,6 +45,7 @@ public static class ControlsReference
         general.entries.Add(new Entry("W A S D", "Move"));
         general.entries.Add(new Entry("Mouse", "Look around"));
         general.entries.Add(new Entry("Space", "Jump"));
+        general.entries.Add(new Entry("V", "Show / hide the buffs panel (also the BUFFS button)"));
         general.entries.Add(new Entry("Shift", "Sprint (hold)"));
         general.entries.Add(new Entry("Ctrl / C", "Crouch (hold)"));
         general.entries.Add(new Entry("Esc", "Free the mouse / pause menu"));
@@ -61,7 +62,7 @@ public static class ControlsReference
         else
         {
             var interact = new Section("INTERACT");
-            interact.entries.Add(new Entry("E (hold)", "Gather a resource / eat a fallen apple"));
+            interact.entries.Add(new Entry("E (hold)", "Gather a resource / eat a fallen apple or a healing flower"));
             if (player.TryGetComponent(out PlayerInteractor interactor))
             {
                 interact.entries.Add(new Entry("1 / 2 / 3 / mouse wheel", "Choose the slot: 1 = BUILD, 2 = DEMOLISH, 3 = STONES (not made yet)"));

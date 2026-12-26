@@ -104,11 +104,9 @@ public class ResourceField : NetworkBehaviour
     [Tooltip("Gather time multipliers by material (wood is the base values above). Hay is quickest, stone slowest: 1 : 1.5 : 2.5 of the hay time.")]
     [SerializeField] private float hayTimeFactor = 0.6f;
     [SerializeField] private float stoneTimeFactor = 1.5f;
-    [Header("Apple buff (stone gathering)")]
-    [Tooltip("While the Apple buff is active, a Pebble takes this fraction of the normal small gather time (0.5 = twice as fast).")]
-    [SerializeField] private float pebbleBuffFactor = 0.5f;
-    [Tooltip("While the Apple buff is active, a Large Rock takes exactly this many seconds (the normal 7 s is not changed).")]
-    [SerializeField] private float rockBuffedSeconds = 5f;
+    [Header("Apple buff (wood gathering)")]
+    [Tooltip("While the Apple buff is active, Twigs and Logs take this fraction of the normal time (0.9 = 10% faster).")]
+    [SerializeField, Range(0.3f, 1f)] private float woodBuffFactor = 0.9f;
     [Tooltip("Extra distance the SERVER allows on top of interactDistance (network latency, object size).")]
     [SerializeField] private float serverDistanceTolerance = 1.8f;
 
@@ -188,21 +186,18 @@ public class ResourceField : NetworkBehaviour
     private float TimeFactor(ResourceType t) => (t == ResourceType.HayBundle || t == ResourceType.HayPile) ? hayTimeFactor : (t == ResourceType.Pebble || t == ResourceType.Rock) ? stoneTimeFactor : 1f;
 
     /// <summary>
-    /// The duration for one player: the base value, except while that player has the Apple buff. Then Pebbles take half
-    /// the configured small time, and Large Rocks take exactly rockBuffedSeconds. Nothing else changes and no base value
+    /// The duration for one player: the base value, except while that player has the Apple buff. Then wood (Twigs and Logs) takes
+    /// woodBuffFactor of the normal time. Nothing else changes and no base value
     /// is ever overwritten, so when the buff ends the original durations apply again by themselves.
     /// </summary>
     public float GatherSecondsFor(int id, ResourceGatherer who)
     {
         float baseSeconds = GatherSeconds(id);
         if (who != null && who.TryGetComponent(out FirstPersonController pickPig) && pickPig.HasPickaxe && (nodes[id].type == ResourceType.Pebble || nodes[id].type == ResourceType.Rock)) baseSeconds *= pickaxeStoneFactor;   // the pickaxe from the cave
+        if (who != null && who.TryGetComponent(out FirstPersonController gatherPig) && gatherPig.HasPerk(FirstPersonController.PerkGather)) baseSeconds *= 0.9f;   // the FASTER GATHERING augment: 10% off everything (it stacks with the pickaxe and the apple)
         if (who == null || !who.TryGetComponent(out AppleBuff buff) || !buff.IsActive) return baseSeconds;
-        switch (nodes[id].type)
-        {
-            case ResourceType.Pebble: return smallGatherSeconds * stoneTimeFactor * pebbleBuffFactor;
-            case ResourceType.Rock: return rockBuffedSeconds * stoneTimeFactor;
-            default: return baseSeconds;
-        }
+        var type = nodes[id].type;
+        return (type == ResourceType.Twig || type == ResourceType.Log) ? baseSeconds * woodBuffFactor : baseSeconds;   // only wood is faster
     }
 
     public bool TryGetNode(Collider collider, out int id) => byCollider.TryGetValue(collider, out id);

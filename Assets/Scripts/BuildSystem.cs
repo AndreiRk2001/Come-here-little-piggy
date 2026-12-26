@@ -763,6 +763,7 @@ public class BuildSystem : NetworkBehaviour
 
     private void OnGUI()
     {
+        if (LobbyHud.Waiting) return;
         if (!IsSpawned || !IsOwner || catalog == null || !CanBuild) return;
 
         float scale = Mathf.Clamp(Screen.height / 1080f, 1f, 2f);   // never below 1: IMGUI text does not shrink
@@ -810,7 +811,7 @@ public class BuildSystem : NetworkBehaviour
         {
             var item = catalog.items[selected];
             var style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(18f * scale) };
-            style.normal.textColor = Color.white;
+            style.normal.textColor = Color.white; style.hover.textColor = style.normal.textColor;
             string line1 = item.displayName + " (" + SelectedMaterial.ToString().ToUpper() + ")   |   Cost: " + catalog.CostText(item, SelectedMaterial) + "   |   SNAPPING: " + (snapping ? "ON" : "OFF") + " [" + snapToggleKey + "]";
             GUI.Label(new Rect(0, Screen.height - 176f * scale, Screen.width, 28f * scale), line1, style);
             string line2 = "[LMB] Place    [Left/Right] Material    [" + rotateKey + "/" + rotateBackKey + "] Rotate    [RMB / " + menuKey + " / Esc] Cancel";
@@ -818,7 +819,7 @@ public class BuildSystem : NetworkBehaviour
             if (!string.IsNullOrEmpty(ghostReason))
             {
                 style.fontSize = Mathf.RoundToInt(24f * scale);
-                style.normal.textColor = new Color(1f, 0.4f, 0.4f);
+                style.normal.textColor = new Color(1f, 0.4f, 0.4f); style.hover.textColor = style.normal.textColor;
                 GUI.Label(new Rect(0, Screen.height - 120f * scale, Screen.width, 32f * scale), ghostReason, style);
             }
         }
@@ -826,7 +827,7 @@ public class BuildSystem : NetworkBehaviour
         if (Time.time < messageUntil)
         {
             var style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(22f * scale) };
-            style.normal.textColor = Color.yellow;
+            style.normal.textColor = Color.yellow; style.hover.textColor = style.normal.textColor;
             GUI.Label(new Rect(0, Screen.height * 0.3f, Screen.width, 34f * scale), message, style);
         }
     }

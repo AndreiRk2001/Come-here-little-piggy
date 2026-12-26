@@ -71,6 +71,11 @@ public class DayNightCycle : NetworkBehaviour
     [SerializeField] private float nightSunIntensity = 0.12f;
     [SerializeField] private Vector3 nightSunEuler = new Vector3(35f, 200f, 0f);
     [SerializeField, Range(0f, 1f)] private float nightAmbientIntensity = 0.2f;
+    [Header("Night vision by role (each player sees the night its own way)")]
+    [Tooltip("The Wolf sees the night this much brighter (1 = as is). Only the night part of the light is changed.")]
+    [SerializeField] private float wolfNightBrightness = 1.3f;
+    [Tooltip("A Pig sees the night this much darker (1 = as is).")]
+    [SerializeField] private float pigNightBrightness = 0.75f;
     [SerializeField] private float nightSkyExposure = 0.12f;
     [SerializeField] private Color nightSkyTint = new Color(0.12f, 0.15f, 0.3f);
 
@@ -183,6 +188,7 @@ public class DayNightCycle : NetworkBehaviour
     private void Update()
     {
         if (IsSpawned) UpdateLighting();
+        LobbyHud.Set(IsSpawned && !started.Value);   // the HUD stays hidden until the match starts
         if (IsSpawned) UpdateLobbyCursor();
         if (!IsServer || !IsSpawned) return;
         if (!started.Value) { ServerCheckLobby(); return; }
@@ -445,14 +451,17 @@ public class DayNightCycle : NetworkBehaviour
         float d = shownDaylight;
         Shader.SetGlobalFloat("_CollectSparkleDay", d);   // the collectable stars fade with the light (see CollectSparkle.shader)
         float sunset = SunsetAmount();
+        float roleNight = 1f;   // the night is brighter for the Wolf and darker for the Pigs (this screen only)
+        { var lp = NetworkManager != null && NetworkManager.LocalClient != null ? NetworkManager.LocalClient.PlayerObject : null;
+          if (lp != null && lp.TryGetComponent(out PlayerCharacter lpc) && lpc.HasChosen) roleNight = Mathf.Lerp(1f, lp.TryGetComponent(out WolfController lw) && lw.IsActiveWolf ? wolfNightBrightness : pigNightBrightness, 1f - d); }
 
         if (sun != null)
         {
             sun.color = Color.Lerp(Color.Lerp(nightSunColor, dayColor, d), sunsetSunColor, sunset * sunsetStrength);
-            sun.intensity = Mathf.Lerp(nightSunIntensity, dayIntensity, d);
+            sun.intensity = Mathf.Lerp(nightSunIntensity, dayIntensity, d) * roleNight;
             sun.transform.rotation = Quaternion.Slerp(nightRotation, dayRotation, d);
         }
-        RenderSettings.ambientIntensity = Mathf.Lerp(nightAmbientIntensity, dayAmbientIntensity, d);
+        RenderSettings.ambientIntensity = Mathf.Lerp(nightAmbientIntensity, dayAmbientIntensity, d) * roleNight;
 
         if (skyOriginal != null && (hasSkyTint || hasExposure))
         {

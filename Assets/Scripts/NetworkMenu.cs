@@ -24,6 +24,15 @@ public class NetworkMenu : MonoBehaviour
     private bool isDisconnecting;     // blocks duplicate Disconnect requests
     private bool requestedDisconnect; // true when the local player pressed Disconnect (vs. the host closing)
     private string statusMessage = "";
+    private MainMenu mainMenu;
+    private bool autoStarting;   // the editor starts the network by itself: no menu flash
+    internal bool IsBusy => busy;
+    internal string Status => statusMessage;
+    internal void ClearStatus() { statusMessage = ""; }
+    internal void StartHostOnline() { var n = NetworkManager.Singleton; if (n != null) HostOnline(n); }
+    internal void StartJoinOnline(string code) { var n = NetworkManager.Singleton; if (n == null) return; joinCode = code; JoinOnline(n); }
+    internal void StartLocalHost() { var n = NetworkManager.Singleton; if (n == null) return; statusMessage = ""; requestedDisconnect = false; RelayConnector.UseLocal(n); n.StartHost(); }
+    internal void StartLocalJoin() { var n = NetworkManager.Singleton; if (n == null) return; statusMessage = ""; requestedDisconnect = false; RelayConnector.UseLocal(n); n.StartClient(); }
 
     private void Start()
     {
@@ -32,6 +41,7 @@ public class NetworkMenu : MonoBehaviour
         if (GetComponent<GraphicsQuality>() == null) gameObject.AddComponent<GraphicsQuality>();   // the GRAPHICS presets button
         if (GetComponent<IntroPopup>() == null) gameObject.AddComponent<IntroPopup>();   // the welcome pop-up
         if (GetComponent<OptionsMenu>() == null) gameObject.AddComponent<OptionsMenu>();   // the Options panel (pause menu)
+        if (GetComponent<MainMenu>() == null) gameObject.AddComponent<MainMenu>();   // the title screen
 
         // Reject connections beyond maxPlayers (the host counts as one).
         nm.NetworkConfig.ConnectionApproval = true;
@@ -50,7 +60,8 @@ public class NetworkMenu : MonoBehaviour
 #if UNITY_EDITOR
         // not when the scene was reloaded for a new match: the session is already running
         // Piggy > "Auto-start network in Editor" can be switched off to test the real menu (host online / join code) with Unity Relay
-        if (autoStartInEditor && UnityEditor.EditorPrefs.GetBool("Piggy.AutoStartNetwork", true) && !nm.IsListening) StartCoroutine(AutoStart(nm));
+        bool autoOnce = long.TryParse(UnityEditor.EditorPrefs.GetString("Piggy.AutoStartUntil", "0"), out long untilTicks) && System.DateTime.UtcNow.Ticks < untilTicks;   // set by Tools/dev/start-test.ps1 for a short while
+        if (autoStartInEditor && (UnityEditor.EditorPrefs.GetBool("Piggy.AutoStartNetwork", false) || autoOnce) && !nm.IsListening) { autoStarting = true; StartCoroutine(AutoStart(nm)); }
 #endif
     }
 
@@ -161,11 +172,15 @@ public class NetworkMenu : MonoBehaviour
         const float x = 11f, w = 180f, h = 32f;
         float y = 50f;
         bool connected = nm.IsClient || nm.IsServer;
+        if (connected) autoStarting = false;
 
         // ---- Main menu (not connected) ----
         if (!connected && !nm.ShutdownInProgress)
         {
             isDisconnecting = false; // safety net: nothing is running any more
+            if (autoStarting) return;   // the editor is about to start the session: nothing to show
+            if (mainMenu == null) mainMenu = GetComponent<MainMenu>();
+            if (mainMenu != null) { mainMenu.Draw(this, nm); return; }
             if (busy)
             {
                 GUI.Label(new Rect(x, y, 320f, 24f), "Connecting...");

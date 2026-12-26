@@ -268,6 +268,11 @@ public class Hotbar : MonoBehaviour
 
     private void UpdateViewmodel()
     {
+        if (LobbyHud.Waiting)   // nothing in the hands (and no paw) while the lobby waits
+        {
+            if (viewBuild != null) viewBuild.SetActive(false); if (viewSledge != null) viewSledge.SetActive(false); if (viewStone != null) viewStone.SetActive(false); if (viewPaw != null) viewPaw.SetActive(false);
+            return;
+        }
         bool pig = !wolf;
         if (viewCamera == null) viewCamera = GetComponentInChildren<Camera>(true);
         if (wolf && viewCamera != null) UpdatePaw();   // the Wolf's own view: a paw that sweeps across the screen when it slashes
@@ -370,6 +375,7 @@ public class Hotbar : MonoBehaviour
 
     private void OnGUI()
     {
+        if (LobbyHud.Waiting) return;
         if (!Active) return;
         float scale = Mathf.Clamp(Screen.height / 1080f, 1f, 2f);
         GUI.depth = -35;
@@ -397,25 +403,25 @@ public class Hotbar : MonoBehaviour
             GUI.color = selected ? new Color(0.12f, 0.1f, 0.02f, 0.9f) : new Color(0.1f, 0.1f, 0.1f, 0.85f);
             GUI.DrawTexture(new Rect(r.x + 2f, r.y + 2f, r.width - 4f, r.height - 4f), Texture2D.whiteTexture);
             GUI.color = Color.white;
-            numberStyle.normal.textColor = selected ? new Color(1f, 0.9f, 0.4f) : new Color(0.75f, 0.75f, 0.75f);
+            numberStyle.normal.textColor = selected ? new Color(1f, 0.9f, 0.4f) : new Color(0.75f, 0.75f, 0.75f); numberStyle.hover.textColor = numberStyle.normal.textColor;
             GUI.Label(new Rect(r.x + 8f * scale, r.y + 4f * scale, 30f * scale, 22f * scale), (i + 1).ToString(), numberStyle);
-            labelStyle.normal.textColor = !slots[i].ready ? new Color(0.55f, 0.55f, 0.55f) : selected ? Color.white : new Color(0.85f, 0.85f, 0.85f);
+            labelStyle.normal.textColor = !slots[i].ready ? new Color(0.55f, 0.55f, 0.55f) : selected ? Color.white : new Color(0.85f, 0.85f, 0.85f); labelStyle.hover.textColor = labelStyle.normal.textColor;
             GUI.Label(new Rect(r.x, r.y + 4f * scale, r.width, r.height - 12f * scale), slots[i].label, labelStyle);
             if (!slots[i].ready)
             {
-                noteStyle.normal.textColor = new Color(0.65f, 0.65f, 0.65f);
+                noteStyle.normal.textColor = new Color(0.65f, 0.65f, 0.65f); noteStyle.hover.textColor = noteStyle.normal.textColor;
                 GUI.Label(new Rect(r.x, r.y, r.width, r.height - 3f * scale), "not ready yet", noteStyle);
             }
             else
             {
                 string note = SlotNote(i);
-                if (!string.IsNullOrEmpty(note)) { noteStyle.normal.textColor = new Color(0.7f, 0.78f, 0.85f); GUI.Label(new Rect(r.x, r.y, r.width, r.height - 3f * scale), note, noteStyle); }
+                if (!string.IsNullOrEmpty(note)) { noteStyle.normal.textColor = new Color(0.7f, 0.78f, 0.85f); noteStyle.hover.textColor = noteStyle.normal.textColor; GUI.Label(new Rect(r.x, r.y, r.width, r.height - 3f * scale), note, noteStyle); }
             }
         }
         if (!string.IsNullOrEmpty(hintText) && Time.time < hintUntil)   // why nothing was thrown
         {
             noteStyle.fontSize = Mathf.RoundToInt(18f * scale); noteStyle.alignment = TextAnchor.MiddleCenter;
-            noteStyle.normal.textColor = new Color(1f, 0.8f, 0.5f);
+            noteStyle.normal.textColor = new Color(1f, 0.8f, 0.5f); noteStyle.hover.textColor = noteStyle.normal.textColor;
             GUI.Label(new Rect(0f, Screen.height * 0.5f + 40f * scale, Screen.width, 30f * scale), hintText, noteStyle);
             noteStyle.alignment = TextAnchor.LowerCenter;
         }
@@ -426,16 +432,16 @@ public class Hotbar : MonoBehaviour
             GUI.color = worn ? new Color(0.65f, 0.8f, 1f, 0.95f) : new Color(0f, 0f, 0f, 0.55f); GUI.DrawTexture(fr, Texture2D.whiteTexture);
             GUI.color = worn ? new Color(0.05f, 0.1f, 0.15f, 0.9f) : new Color(0.1f, 0.1f, 0.1f, 0.85f); GUI.DrawTexture(new Rect(fr.x + 2f, fr.y + 2f, fr.width - 4f, fr.height - 4f), Texture2D.whiteTexture);
             GUI.color = Color.white;
-            numberStyle.normal.textColor = worn ? new Color(0.7f, 0.85f, 1f) : new Color(0.75f, 0.75f, 0.75f);
+            numberStyle.normal.textColor = worn ? new Color(0.7f, 0.85f, 1f) : new Color(0.75f, 0.75f, 0.75f); numberStyle.hover.textColor = numberStyle.normal.textColor;
             GUI.Label(new Rect(fr.x + 8f * scale, fr.y + 4f * scale, 30f * scale, 22f * scale), "4", numberStyle);
-            labelStyle.normal.textColor = worn ? Color.white : new Color(0.85f, 0.85f, 0.85f);
+            labelStyle.normal.textColor = worn ? Color.white : new Color(0.85f, 0.85f, 0.85f); labelStyle.hover.textColor = labelStyle.normal.textColor;
             GUI.Label(new Rect(fr.x, fr.y + 4f * scale, fr.width, fr.height - 12f * scale), "FUR", labelStyle);
-            noteStyle.normal.textColor = new Color(0.7f, 0.78f, 0.85f);
+            noteStyle.normal.textColor = new Color(0.7f, 0.78f, 0.85f); noteStyle.hover.textColor = noteStyle.normal.textColor;
             GUI.Label(new Rect(fr.x, fr.y, fr.width, fr.height - 3f * scale), (worn ? "worn  " : "stowed  ") + Mathf.CeilToInt(furOwner.FurRemaining) + " s", noteStyle);
         }
         if (!wolf && pigController != null && pigController.HasPickaxe)   // what the cave gave this Pig
         {
-            noteStyle.fontSize = Mathf.RoundToInt(16f * scale); noteStyle.alignment = TextAnchor.MiddleLeft; noteStyle.normal.textColor = new Color(0.85f, 0.9f, 1f);
+            noteStyle.fontSize = Mathf.RoundToInt(16f * scale); noteStyle.alignment = TextAnchor.MiddleLeft; noteStyle.normal.textColor = new Color(0.85f, 0.9f, 1f); noteStyle.hover.textColor = noteStyle.normal.textColor;
             string text = pigController.HasPickaxe ? "PICKAXE" : "";
             GUI.Label(new Rect(14f * scale, Screen.height - 120f * scale, 500f * scale, 26f * scale), text, noteStyle);
             noteStyle.alignment = TextAnchor.LowerCenter;

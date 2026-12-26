@@ -104,7 +104,7 @@ public class FirstPersonController : NetworkBehaviour
     /// <summary>The start speed of a stone thrown with this charge (0..1): the same numbers the server uses.</summary>
     public float ThrowSpeedFor(float charge01) => Mathf.Lerp(throwSpeedWeakest, throwSpeedMax, Mathf.Clamp01(charge01));
     public int StoneCost => stoneCost;
-    public float ThrowCooldown => throwCooldown;
+    public float ThrowCooldown => throwCooldown * (HasPerk(PerkBigRock) ? 2f : 1f);   // the bigger rock has a doubled cooldown
     private Vector3 pushVelocity;
     private Vector3 pushTarget; private float pushTargetUntil;
     [Tooltip("How fast the gentle push builds up, m/s per second.")]
@@ -158,12 +158,20 @@ public class FirstPersonController : NetworkBehaviour
         ApplyControlState(false);
     }
 
+    // ---- Pig augments (from golden apples): a bit mask written by the server, read by everyone
+    public const int PerkBigRock = 0, PerkSmall = 1, PerkGather = 2, PerkSlowHunger = 3, PerkQuickRepair = 4, PerkLightFeet = 5;
+    private readonly NetworkVariable<int> pigPerks = new NetworkVariable<int>(0);
+    public bool HasPerk(int id) => (pigPerks.Value & (1 << id)) != 0;
+    public void ServerAddPerk(int id) { if (IsServer) pigPerks.Value |= 1 << id; }
+    /// <summary>The body size now: the base Pig size, 25% smaller with the SMALLER augment.</summary>
+    public float CurrentBodyScale => pigBodyScale * (HasPerk(PerkSmall) ? 0.75f : 1f);
+
     [Header("Size")]
     [Tooltip("The Pig is this fraction of the prefab body (model, collider and eye height). 0.9 = 10% smaller.")]
     [SerializeField] private float pigBodyScale = 0.9f;
     private float origHeight, origCenterY, origRadius, origEyeY, appliedScale = 1f;
     /// <summary>The Pig body size as a fraction of the prefab body.</summary>
-    public float PigScale => pigBodyScale;
+    public float PigScale => CurrentBodyScale;
     /// <summary>The fraction that is applied to the collider right now (1 before the Pig body was first applied).</summary>
     public float AppliedScale => appliedScale;
 
@@ -174,18 +182,19 @@ public class FirstPersonController : NetworkBehaviour
     {
         if (controller == null) return;
         float feet = origCenterY - origHeight * 0.5f;
-        standHeight = origHeight * pigBodyScale;
+        standHeight = origHeight * CurrentBodyScale;
         standCenterY = feet + standHeight * 0.5f;
-        standEyeY = feet + (origEyeY - feet) * pigBodyScale;
-        controller.radius = origRadius * pigBodyScale;
+        standEyeY = feet + (origEyeY - feet) * CurrentBodyScale;
+        controller.radius = origRadius * CurrentBodyScale;
         controller.height = standHeight;
         controller.center = new Vector3(controller.center.x, standCenterY, controller.center.z);
-        appliedScale = pigBodyScale;
+        appliedScale = CurrentBodyScale;
     }
 
     public override void OnNetworkSpawn()
     {
         hiddenBush.OnValueChanged += OnHiddenChanged;
+        pigPerks.OnValueChanged += (a, b) => ApplyPigBody();   // SMALLER changes the body at once
         if (IsOwner)
             MoveToSpawnPoint();
 
@@ -434,7 +443,7 @@ public class FirstPersonController : NetworkBehaviour
         // (the reason a throw is refused is logged, so "it was not thrown" can be explained)
         string why = null;
         if (!enabled || (character != null && !character.HasChosen) || (health != null && !health.IsAlive) || IsHiding) why = "not in play or hiding";
-        else if (Time.time - lastThrowServer < throwCooldown - 0.25f) why = "cooldown";   // a little tolerance for network jitter
+        else if (Time.time - lastThrowServer < ThrowCooldown - 0.25f) why = "cooldown";   // a little tolerance for network jitter
         else if (float.IsNaN(direction.x) || float.IsNaN(origin.x) || direction.sqrMagnitude < 0.25f) why = "bad aim";
         if (why != null) { Debug.LogWarning("Stone throw refused by the server: " + why); ThrowRefusedRpc(why); return; }
         direction.Normalize();
@@ -457,13 +466,36 @@ public class FirstPersonController : NetworkBehaviour
     private void StoneThrownRpc(Vector3 origin, Vector3 velocity, bool full)
     {
         if (TryGetComponent(out CharacterAnimator thrower)) thrower.PlayBuildSwing();   // placeholder throw animation: the same arm swing as a hammer blow
-        StoneProjectile.Launch(origin, velocity, stoneGravity, IsServer, OwnerClientId, stoneDamage, stoneSlowSeconds, stoneSlowFactor, full ? stoneStunSeconds : 0f);
+        StoneProjectile.Launch(origin, velocity, stoneGravity, IsServer, OwnerClientId, stoneDamage, stoneSlowSeconds, stoneSlowFactor, full ? stoneStunSeconds + (HasPerk(PerkBigRock) ? 2f : 0f) : 0f, HasPerk(PerkBigRock) ? 1.7f : 1f);   // BIGGER ROCK: bigger, +2 s of stun
     }
 
     /// <summary>Server: pushes this Pig sideways/away (a horizontal velocity that fades out). No damage, no ragdoll.</summary>
     public void ServerPush(Vector3 velocity) { if (IsServer) PushRpc(velocity); }
 
     /// <summary>Server: the breath keeps drifting this Pig towards "velocity" (m/s) for a moment: a gentle, gradual push.</summary>
+    private Vector3 knockLeft;
+    [SerializeField] private float knockSpeed = 9f;
+
+    /// <summary>Server only: this Pig was hit while it hid in a bush. It is thrown out of the bush, 'metres' beyond its edge, away from the blow.</summary>
+    public void ServerKnockOutOfBush(Vector3 awayFromBlow, float metresBeyondBush)
+    {
+        if (!IsServer || !IsHiding) return;
+        var field = Bushes; int bush = hiddenBush.Value; hiddenBush.Value = -1;
+        awayFromBlow.y = 0f; if (awayFromBlow.sqrMagnitude < 0.01f) awayFromBlow = transform.forward; awayFromBlow.Normalize();
+        Vector3 delta = awayFromBlow;
+        if (field != null && bush >= 0 && bush < field.BushCount)
+        {
+            var c = field.Centres[bush];
+            Vector3 target = new Vector3(c.x, 0f, c.y) + awayFromBlow * (Mathf.Max(field.RadiusOf(bush), 1.3f) + metresBeyondBush);
+            delta = new Vector3(target.x - transform.position.x, 0f, target.z - transform.position.z);
+        }
+        else delta *= metresBeyondBush;
+        KnockRpc(delta);
+    }
+
+    [Rpc(SendTo.Owner)]
+    private void KnockRpc(Vector3 delta) { delta.y = 0f; knockLeft = delta; }
+
     public void ServerPushTarget(Vector3 velocity) { if (IsServer) PushTargetRpc(velocity); }
 
     [Rpc(SendTo.Owner)]
@@ -512,9 +544,13 @@ public class FirstPersonController : NetworkBehaviour
         verticalVelocity = 0f; moveReleased = false;
     }
 
+    private DayNightCycle lobbyCycle;
+    /// <summary>True while the lobby still waits (the match has not started): nobody walks yet.</summary>
+    private bool LobbyFrozen { get { if (lobbyCycle == null) lobbyCycle = FindAnyObjectByType<DayNightCycle>(); return lobbyCycle != null && lobbyCycle.IsSpawned && !lobbyCycle.MatchStarted; } }
+
     private void HandleMovement()
     {
-        var keyboard = IntroPopup.IsOpen ? null : Keyboard.current;   // nothing moves while the welcome pop-up is open
+        var keyboard = IntroPopup.IsOpen || LobbyFrozen || PigPerks.OfferOpen ? null : Keyboard.current;   // nothing moves while the welcome pop-up is open or the lobby is still waiting
 
         Vector2 input = Vector2.zero;
         bool jumpPressed = false;
@@ -581,6 +617,7 @@ public class FirstPersonController : NetworkBehaviour
         bool sprinting = sprintHeld && !crouching && input.sqrMagnitude > 0.01f;
 
         float speed = walkSpeed;
+        if (HasPerk(PerkLightFeet)) speed *= 1.06f;
         if (crouching) speed *= crouchSpeedMultiplier;
         else if (sprinting) speed *= sprintMultiplier;
         if (ZoomHeld || ThrowCharging) speed *= aimSpeedFactor;   // aiming slows the Pig down
@@ -603,6 +640,11 @@ public class FirstPersonController : NetworkBehaviour
 
         Vector3 horizontal = (transform.right * input.x + transform.forward * input.y) * speed;
         horizontal += pushVelocity;   // the Wolf's blow carries a Pig for a moment (no ragdoll, no damage)
+        if (knockLeft.sqrMagnitude > 0.0001f)   // thrown out of a bush: a quick slide of a metre or so
+        {
+            float dt = Mathf.Max(Time.deltaTime, 1e-4f), step = Mathf.Min(knockLeft.magnitude, knockSpeed * dt);
+            Vector3 d = knockLeft.normalized * step; knockLeft -= d; horizontal += d / dt;
+        }
         bool pushing = Time.time < pushTargetUntil;
         pushVelocity = Vector3.MoveTowards(pushVelocity, pushing ? pushTarget : Vector3.zero, (pushing ? pushRampPerSecond : pushDeceleration) * Time.deltaTime);
         Vector3 velocity = horizontal + Vector3.up * verticalVelocity;
@@ -655,7 +697,7 @@ public class FirstPersonController : NetworkBehaviour
         {
             // With the two-legged model the body is never squashed: it stays full size and bends its knees (CharacterAnimator).
             bool modelBuilt = TryGetComponent(out CharacterModel model) && model.Active;
-            bodyVisual.localScale = modelBuilt ? Vector3.one * pigBodyScale : new Vector3(1f, factor, 1f);
+            bodyVisual.localScale = modelBuilt ? Vector3.one * CurrentBodyScale : new Vector3(1f, factor, 1f);
             bodyVisual.localPosition = new Vector3(0f, modelBuilt ? standCenterY : standCenterY - drop, 0f);
         }
     }

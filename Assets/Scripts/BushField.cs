@@ -14,7 +14,7 @@ public class BushField : MonoBehaviour
     [SerializeField] private ForestGenerator forest;
     [Tooltip("Any URP material; a tinted copy with the leaf colour is used (its texture is removed).")]
     [SerializeField] private Material baseMaterial;
-    [SerializeField] private Color leafColour = new Color(0.16f, 0.62f, 0.25f);
+    [SerializeField] private Color leafColour = new Color(0.24f, 0.60f, 0.18f);
 
     [Header("Placement (fixed seed: identical on every peer)")]
     [SerializeField] private int seed = 4242;
@@ -69,6 +69,8 @@ public class BushField : MonoBehaviour
 
     public float InteractDistance => interactDistance;
     /// <summary>Height of the top of bush i (where the ears of a hiding Pig come out).</summary>
+    /// <summary>About how far the leaves reach from the middle of the bush (metres).</summary>
+    public float RadiusOf(int i) => (1.9f * (i >= 0 && i < sizes.Count ? sizes[i] : 1f) + 0.3f) / 1.6f;
     public float TopHeight(int i) => 1.175f * (i >= 0 && i < sizes.Count ? sizes[i] : 1f);
 
     /// <summary>Does this ray hit a bush within maxDistance? (Bushes have no colliders, so this is how they are looked at.)</summary>

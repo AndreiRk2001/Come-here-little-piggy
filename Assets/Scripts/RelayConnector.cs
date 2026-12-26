@@ -3,6 +3,7 @@ using Unity.Netcode;
 using Unity.Netcode.Transports.UTP;
 using Unity.Services.Authentication;
 using Unity.Services.Core;
+using Unity.Services.Core.Environments;
 using Unity.Services.Relay;
 using Unity.Services.Relay.Models;
 
@@ -17,7 +18,7 @@ public static class RelayConnector
     private static async Task SignIn()
     {
         if (UnityServices.State == ServicesInitializationState.Uninitialized)
-            await UnityServices.InitializeAsync();
+            await UnityServices.InitializeAsync(new InitializationOptions().SetEnvironmentName("production"));   // the environment that exists in the Unity Cloud project (the editor's own setting can name one that does not exist)
         if (!AuthenticationService.Instance.IsSignedIn)
             await AuthenticationService.Instance.SignInAnonymouslyAsync();
     }

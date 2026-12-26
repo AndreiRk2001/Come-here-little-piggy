@@ -423,6 +423,12 @@ public class ForestGenerator : MonoBehaviour
         // The pack's own material is never modified; every draw uses a hidden copy.
         var copy = new Material(source) { enableInstancing = true, hideFlags = HideFlags.HideAndDontSave };
         if (copy.HasProperty("_BaseColor")) copy.SetColor("_BaseColor", copy.GetColor("_BaseColor") * tint);
+        // matte: at night the trees must not shine like metal under the moon light
+        if (copy.HasProperty("_Metallic")) copy.SetFloat("_Metallic", 0f);
+        if (copy.HasProperty("_Smoothness")) copy.SetFloat("_Smoothness", 0f);
+        if (copy.HasProperty("_SpecularHighlights")) copy.SetFloat("_SpecularHighlights", 0f);
+        if (copy.HasProperty("_EnvironmentReflections")) copy.SetFloat("_EnvironmentReflections", 0f);
+        copy.EnableKeyword("_SPECULARHIGHLIGHTS_OFF"); copy.EnableKeyword("_ENVIRONMENTREFLECTIONS_OFF");
         createdMaterials.Add(copy);
         return copy;
     }

@@ -254,7 +254,7 @@ public class PropField : MonoBehaviour
                 PutKenney(site, Pick(tents), new Vector3(-2.2f, 0f, 1.2f), 25f, 0.9f);
                 PutKenney(site, Pick(campfires), new Vector3(0.6f, 0f, -0.6f), 0f, 0.75f);
                 for (int i = 0; i < 2; i++) Put(site, Pick(barrels), new Vector3(1.9f + i * 0.9f, 0f, 1.7f), (float)rng.NextDouble() * 360f, 1f, true);
-                Put(site, Pick(plankStacks), new Vector3(0.2f, 0f, 3.2f), 20f, 0.8f, false);
+                Put(site, Pick(plankStacks), new Vector3(0.2f, 0f, 3.2f), 20f, 0.8f, true);
                 for (int i = 0; i < 2; i++) Put(site, Pick(stones), new Vector3(2.6f * (i == 0 ? -1f : 1f), 0f, -2.2f - i * 0.4f), (float)rng.NextDouble() * 360f, 0.45f, true);
                 break;
             case 2:   // an old fence line with a sign at the end
@@ -269,7 +269,7 @@ public class PropField : MonoBehaviour
                     Put(site, Pick(stones), new Vector3((float)(rng.NextDouble() * 2 - 1) * 2.2f, 0f, (float)(rng.NextDouble() * 2 - 1) * 2.2f), (float)rng.NextDouble() * 360f, 0.9f + (float)rng.NextDouble() * 1.4f, true);
                 break;
             case 4:   // planks and barrels
-                Put(site, Pick(plankStacks), new Vector3(0f, 0f, 0f), (float)rng.NextDouble() * 360f, 1f, false);
+                Put(site, Pick(plankStacks), new Vector3(0f, 0f, 0f), (float)rng.NextDouble() * 360f, 1f, true);
                 for (int i = 0; i < 2; i++) Put(site, Pick(barrels), new Vector3(-1.8f + i * 0.9f, 0f, 1.9f), (float)rng.NextDouble() * 360f, 1f, true);
                 break;
         }

@@ -80,8 +80,7 @@ public class OptionsMenu : MonoBehaviour
     private void DrawControls(Rect r, float scale)
     {
         var nm = NetworkManager.Singleton; var po = nm != null && nm.LocalClient != null ? nm.LocalClient.PlayerObject : null;
-        if (po == null) { GUI.Label(r, "Join a game to see the controls.", label); return; }
-        var sections = ControlsReference.For(po.gameObject);
+        var sections = ControlsReference.For(po != null ? po.gameObject : gameObject);   // in the main menu there is no player yet: the general list
         float lineH = 26f * scale, headH = 30f * scale, keyW = 190f * scale, contentH = 0f;
         foreach (var sec in sections) contentH += headH + sec.entries.Count * lineH + 8f * scale;
         scroll = GUI.BeginScrollView(r, scroll, new Rect(0f, 0f, r.width - 18f, contentH));

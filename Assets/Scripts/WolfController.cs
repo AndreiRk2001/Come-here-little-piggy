@@ -277,9 +277,14 @@ public class WolfController : NetworkBehaviour
             cameraRoot.localRotation = Quaternion.Euler(pitch, 0f, 0f);
     }
 
+    private bool airJumpUsed;
+    private DayNightCycle lobbyCycle;
+    /// <summary>True while the lobby still waits (the match has not started): nobody walks yet.</summary>
+    private bool LobbyFrozen { get { if (lobbyCycle == null) lobbyCycle = FindAnyObjectByType<DayNightCycle>(); return lobbyCycle != null && lobbyCycle.IsSpawned && !lobbyCycle.MatchStarted; } }
+
     private void HandleMovement()
     {
-        var keyboard = IntroPopup.IsOpen ? null : Keyboard.current;   // nothing moves while the welcome pop-up is open
+        var keyboard = IntroPopup.IsOpen || LobbyFrozen ? null : Keyboard.current;   // nothing moves while the welcome pop-up is open or the lobby is still waiting
 
         Vector2 input = Vector2.zero;
         bool jumpPressed = false;
@@ -362,8 +367,14 @@ public class WolfController : NetworkBehaviour
         if (grounded && verticalVelocity < 0f)
             verticalVelocity = -2f; // keep the controller pressed to the ground
 
+        if (grounded) airJumpUsed = false;
         if (grounded && jumpPressed)
             verticalVelocity = Mathf.Sqrt(jumpHeight * (perks != null ? perks.PerkJumpMultiplier : 1f) * -2f * gravity);
+        else if (jumpPressed && !airJumpUsed && perks != null && perks.HasDoubleJump)   // the rare perk: one more jump in the air
+        {
+            airJumpUsed = true;
+            verticalVelocity = Mathf.Sqrt(jumpHeight * perks.PerkJumpMultiplier * -2f * gravity) * 0.9f;
+        }
 
         verticalVelocity += gravity * (verticalVelocity < 0f ? fallGravityMultiplier : 1f) * Time.deltaTime;
 
@@ -381,6 +392,16 @@ public class WolfController : NetworkBehaviour
             delta.z = clamped.z - transform.position.z;
         }
         controller.Move(delta);
+    }
+
+    /// <summary>Server: the Wolf caught a squirrel, so the turbo sprint ends (it would run past the cards and the next squirrel).</summary>
+    public void ServerCancelTurbo() { if (IsServer) CancelTurboRpc(); }
+
+    [Rpc(SendTo.Owner)]
+    private void CancelTurboRpc()
+    {
+        if (!superActive) return;
+        superActive = false; superRecharging = true; lastShiftTap = -9f;   // the same as stopping it with Shift
     }
 
     private DayNightCycle cycle;
@@ -449,6 +470,7 @@ public class WolfController : NetworkBehaviour
     // ---- HUD: the super-sprint bar and the speed lines (owner only)
     private void OnGUI()
     {
+        if (LobbyHud.Waiting) return;
         if (!IsSpawned || !IsOwner || !enabled || !CanControl) return;
         float scale = Mathf.Clamp(Screen.height / 1080f, 1f, 2f);
         var white = Texture2D.whiteTexture;
@@ -483,10 +505,10 @@ public class WolfController : NetworkBehaviour
         GUI.color = superRecharging ? new Color(0.5f, 0.5f, 0.55f) : (superActive ? new Color(1f, 0.75f, 0.2f) : new Color(0.4f, 0.9f, 1f));
         GUI.DrawTexture(new Rect(rect.x, rect.y, rect.width * superBar, rect.height), white);
         GUI.color = Color.white;
-        var style = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(14f * scale), alignment = TextAnchor.MiddleCenter };
+        var style = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(14f * scale), alignment = TextAnchor.MiddleCenter, wordWrap = false };
         string text = superActive ? "TURBO" : superRecharging ? "RECHARGING" : (day ? "TURBO READY - DOUBLE TAP SHIFT" : "TURBO (DAY, IN THE FOREST)");
-        style.normal.textColor = Color.black; GUI.Label(new Rect(rect.x + 1f, rect.y - 22f * scale + 1f, rect.width, 20f * scale), text, style);
-        style.normal.textColor = ready ? new Color(0.7f, 0.95f, 1f) : Color.white; GUI.Label(new Rect(rect.x, rect.y - 22f * scale, rect.width, 20f * scale), text, style);
+        style.normal.textColor = Color.black; style.hover.textColor = style.normal.textColor; GUI.Label(new Rect(rect.center.x - 250f * scale + 1f, rect.y - 22f * scale + 1f, 500f * scale, 20f * scale), text, style);   // wider than the bar: one line
+        style.normal.textColor = ready ? new Color(0.7f, 0.95f, 1f) : Color.white; style.hover.textColor = style.normal.textColor; GUI.Label(new Rect(rect.center.x - 250f * scale, rect.y - 22f * scale, 500f * scale, 20f * scale), text, style);
     }
 
     /// <summary>Applies the crouch pose on top of the Wolf's standing body: collider, eye height and mesh.</summary>

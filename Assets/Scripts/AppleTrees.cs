@@ -36,6 +36,10 @@ public class AppleTrees : NetworkBehaviour
     [Tooltip("Size of a branch apple (diameter in metres) before it grows.")]
     [SerializeField] private float appleDiameter = 0.375f;   // was 0.5: exactly 25% smaller
 
+    [Header("Golden apples")]
+    [Tooltip("Extra branch spots (on top of the normal apples, which are never reduced) where a golden apple can grow. At most this many hang at once.")]
+    [SerializeField, Range(0, 4)] private int goldenSlotCount = 2;
+
     [Header("Fallen apples (server)")]
     [SerializeField] private GameObject fallenApplePrefab;
     [Tooltip("Random time between two apple drops (seconds): min, max. UNDEFINED IN THE DESIGN: placeholder.")]
@@ -47,6 +51,11 @@ public class AppleTrees : NetworkBehaviour
 
     // network: when the match's apples started growing (server clock), so late joiners agree
     private readonly NetworkVariable<double> growthStart = new NetworkVariable<double>(0d);
+    // the golden apples: extra slots after the normal ones; the value is the server time the apple started to hang (0 = nothing hangs there)
+    private readonly NetworkList<double> goldenAt = new NetworkList<double>();
+    private int normalSlots;
+    private readonly List<FallenApple> goldenFallen = new List<FallenApple>();
+    public static readonly Color GoldColor = new Color(1f, 0.78f, 0.1f);
 
     private class Slot
     {
@@ -54,6 +63,7 @@ public class AppleTrees : NetworkBehaviour
         public MeshRenderer renderer;
         public Vector3 worldPosition;
         public double epoch;        // visible and growing from this server time on
+        public bool golden; public Light glow;
     }
     private readonly List<Slot> slots = new List<Slot>();
     private Material sharedMaterial;
@@ -107,6 +117,7 @@ public class AppleTrees : NetworkBehaviour
         {
             growthStart.Value = NetworkManager.ServerTime.Time;
             nextFallTime = Time.time + Random.Range(fallIntervalSeconds.x, fallIntervalSeconds.y);
+            if (goldenAt.Count == 0) for (int g = 0; g < goldenSlotCount; g++) goldenAt.Add(0d);
         }
         if (forest == null) forest = FindAnyObjectByType<ForestGenerator>();
         BuildTrees();
@@ -125,7 +136,7 @@ public class AppleTrees : NetworkBehaviour
         if (root != null) Destroy(root.gameObject);
         root = null;
         if (sharedMaterial != null) { Destroy(sharedMaterial); sharedMaterial = null; }
-        slots.Clear();
+        slots.Clear(); goldenFallen.Clear();
         built = false;
     }
 
@@ -146,6 +157,7 @@ public class AppleTrees : NetworkBehaviour
         for (int i = 0; i < total; i++) order.Add(i);
         for (int i = order.Count - 1; i > 0; i--) { int j = rng.Next(i + 1); (order[i], order[j]) = (order[j], order[i]); }
 
+        var treeMatrices = new List<(Matrix4x4 matrix, int variant)>();
         int chosen = 0;
         foreach (int tree in order)
         {
@@ -153,6 +165,7 @@ public class AppleTrees : NetworkBehaviour
             if (!forest.TryGetTreeMatrix(tree, out var matrix, out int variant)) continue;
             if (anchors == null || anchors.Count(variant) < 8) continue;      // only trees that really have foliage to hang apples on
             chosen++;
+            treeMatrices.Add((matrix, variant));
             var set = anchors.variants[variant];
             float skin = appleDiameter * GrowthScale(1f) * 0.5f * 0.55f;       // an apple sits half out of the leaves, so it can be seen
             int count = rng.Next(Mathf.Max(1, applesPerTreeMin), Mathf.Max(applesPerTreeMin, applesPerTreeMax) + 1);
@@ -176,7 +189,22 @@ public class AppleTrees : NetworkBehaviour
 
         // the stagger is deterministic too (same rng sequence on every peer)
         double start = growthStart.Value;
+        normalSlots = slots.Count;
         foreach (var s in slots) s.epoch = start + rng.NextDouble() * startStagger * ripenSeconds;
+
+        // golden spots: on random apple trees, after the normal apples (their rng sequence stays the same, and none of them is taken away)
+        if (treeMatrices.Count > 0)
+            for (int g = 0; g < goldenSlotCount; g++)
+            {
+                var tm = treeMatrices[rng.Next(treeMatrices.Count)]; var gset = anchors.variants[tm.variant];
+                float gskin = appleDiameter * GrowthScale(1f) * 0.5f * 0.55f; int gp = rng.Next(gset.points.Length);
+                var gpos = tm.matrix.MultiplyPoint3x4(gset.points[gp]) + tm.matrix.MultiplyVector(gset.normals[gp]).normalized * gskin;
+                var gg = new GameObject("GoldenApple") { hideFlags = HideFlags.DontSave }; gg.transform.SetParent(root, false); gg.transform.position = gpos;
+                gg.AddComponent<MeshFilter>().sharedMesh = sphere; var gr = gg.AddComponent<MeshRenderer>(); gr.sharedMaterial = sharedMaterial; gr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; gr.enabled = false;
+                var lg = new GameObject("GlowLight") { hideFlags = HideFlags.DontSave }; lg.transform.SetParent(gg.transform, false);
+                var gl = lg.AddComponent<Light>(); gl.type = LightType.Point; gl.color = new Color(1f, 0.85f, 0.3f); gl.range = 3.5f; gl.intensity = 0.9f; gl.shadows = LightShadows.None; gl.enabled = false;
+                slots.Add(new Slot { visual = gg.transform, renderer = gr, worldPosition = gpos, epoch = double.MaxValue, golden = true, glow = gl });
+            }
         foreach (var kv in pendingFalls) ApplyFall(kv.Key, kv.Value);
         pendingFalls.Clear();
         built = true;
@@ -193,8 +221,16 @@ public class AppleTrees : NetworkBehaviour
 
     private void ApplyFall(int slot, double fellAt)
     {
-        if (slot < 0 || slot >= slots.Count) return;
+        if (slot < 0 || slot >= normalSlots) return;   // golden spots have their own timing
         slots[slot].epoch = fellAt + regrowDelaySeconds;
+    }
+
+    /// <summary>Is there an apple on this branch spot right now (a normal one that grew, or a golden one that was put there)?</summary>
+    private bool Hanging(int i, double now)
+    {
+        var s = slots[i];
+        if (!s.golden) return now >= s.epoch;
+        int g = i - normalSlots; return g >= 0 && g < goldenAt.Count && goldenAt[g] > 0d && now >= goldenAt[g];
     }
 
     private float Ripeness(Slot s, double now) => Mathf.Clamp01((float)((now - s.epoch) / Mathf.Max(1f, ripenSeconds)));
@@ -217,9 +253,16 @@ public class AppleTrees : NetworkBehaviour
         for (int i = 0; i < slots.Count; i++)
         {
             var s = slots[i];
-            bool visible = now >= s.epoch;
+            bool visible = Hanging(i, now);
             if (s.renderer.enabled != visible) s.renderer.enabled = visible;
+            if (s.glow != null && s.glow.enabled != visible) s.glow.enabled = visible;
             if (!visible) continue;
+            if (s.golden)
+            {
+                s.visual.localScale = Vector3.one * (appleDiameter * 1.35f * (1f + 0.04f * Mathf.Sin(Time.time * 3f)));
+                s.renderer.GetPropertyBlock(block); block.SetColor("_BaseColor", GoldColor); block.SetColor("_EmissionColor", new Color(0.8f, 0.55f, 0.05f)); s.renderer.SetPropertyBlock(block);
+                continue;
+            }
             float t = Ripeness(s, now);
             s.visual.localScale = Vector3.one * (appleDiameter * GrowthScale(t));
             s.renderer.GetPropertyBlock(block);
@@ -229,6 +272,31 @@ public class AppleTrees : NetworkBehaviour
     }
 
     // ------------------------------------------------------------------ server: falling
+
+    // ---- golden apples (the schedule is in GoldenApples)
+
+    /// <summary>Server: a golden apple starts to hang on a free golden spot. Returns its number, or -1.</summary>
+    public int ServerActivateGolden()
+    {
+        if (!IsServer || !built) return -1;
+        var free = new List<int>(); for (int g = 0; g < goldenAt.Count; g++) if (goldenAt[g] <= 0d) free.Add(g);
+        if (free.Count == 0) return -1;
+        int pick = free[Random.Range(0, free.Count)]; goldenAt[pick] = NetworkManager.ServerTime.Time; return pick;
+    }
+
+    public bool GoldenHanging(int g) => built && g >= 0 && g < goldenAt.Count && goldenAt[g] > 0d;
+
+    /// <summary>Server: the golden apple falls by itself.</summary>
+    public void ServerDropGolden(int g) { if (IsServer && built && GoldenHanging(g) && fallenApplePrefab != null) SpawnFallen(normalSlots + g, NetworkManager.ServerTime.Time); }
+
+    /// <summary>Server: the day is over: every golden apple, hanging or fallen, is gone.</summary>
+    public void ServerClearGolden()
+    {
+        if (!IsServer || !built) return;
+        for (int g = 0; g < goldenAt.Count; g++) if (goldenAt[g] > 0d) goldenAt[g] = 0d;
+        for (int i = goldenFallen.Count - 1; i >= 0; i--) { var a = goldenFallen[i]; if (a != null && a.IsSpawned && !a.ServerConsumed) a.NetworkObject.Despawn(true); }
+        goldenFallen.Clear();
+    }
 
     private void Update()
     {
@@ -271,6 +339,13 @@ public class AppleTrees : NetworkBehaviour
     private void SpawnFallen(int slot, double now)
     {
         var s = slots[slot];
+        if (s.golden)   // a golden apple falls: it stays until the day ends (not counted in the normal limit or lifetime)
+        {
+            var gi = Instantiate(fallenApplePrefab, s.worldPosition, Quaternion.identity); var ga = gi.GetComponent<FallenApple>();
+            ga.ServerInit(slot, 1f, true); gi.GetComponent<NetworkObject>().Spawn(); goldenFallen.Add(ga);
+            int g = slot - normalSlots; if (g >= 0 && g < goldenAt.Count) goldenAt[g] = 0d;
+            return;
+        }
         // it starts where it really hangs and falls with physics (FallenApple); no teleport to the ground
         var instance = Instantiate(fallenApplePrefab, s.worldPosition, Quaternion.identity);
         var apple = instance.GetComponent<FallenApple>();
@@ -287,7 +362,7 @@ public class AppleTrees : NetworkBehaviour
         double now = NetworkManager.ServerTime.Time;
         for (int i = 0; i < slots.Count; i++)
         {
-            if (now < slots[i].epoch) continue;
+            if (!Hanging(i, now)) continue;
             Vector3 wp = slots[i].worldPosition;
             float t = Vector3.Dot(wp - ray.origin, ray.direction);
             if (t < 1f || t > maxDistance || t >= distance) continue;
@@ -304,7 +379,7 @@ public class AppleTrees : NetworkBehaviour
         double now = NetworkManager.ServerTime.Time;
         for (int i = 0; i < slots.Count; i++)
         {
-            if (now < slots[i].epoch) continue;   // nothing hangs here now
+            if (!Hanging(i, now)) continue;   // nothing hangs here now
             if (Vector3.Distance(point, slots[i].worldPosition) > radius + appleDiameter * 0.6f) continue;
             SpawnFallen(i, now);
             return true;

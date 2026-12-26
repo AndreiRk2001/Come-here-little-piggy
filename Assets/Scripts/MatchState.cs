@@ -153,11 +153,11 @@ public class MatchState : NetworkBehaviour
         string title = wolfWon ? "THE WOLF WINS" : "THE PIGS WIN";
         string sub = wolfWon ? "Every pig was eaten." : "The wolf starved.";
         var rect = new Rect(0, Screen.height * 0.24f, Screen.width, 110f * scale);
-        titleStyle.normal.textColor = new Color(0f, 0f, 0f, 0.9f);
+        titleStyle.normal.textColor = new Color(0f, 0f, 0f, 0.9f); titleStyle.hover.textColor = titleStyle.normal.textColor;
         GUI.Label(new Rect(rect.x + 4f, rect.y + 4f, rect.width, rect.height), title, titleStyle);
-        titleStyle.normal.textColor = wolfWon ? new Color(1f, 0.3f, 0.25f) : new Color(1f, 0.75f, 0.8f);
+        titleStyle.normal.textColor = wolfWon ? new Color(1f, 0.3f, 0.25f) : new Color(1f, 0.75f, 0.8f); titleStyle.hover.textColor = titleStyle.normal.textColor;
         GUI.Label(rect, title, titleStyle);
-        subStyle.normal.textColor = Color.white;
+        subStyle.normal.textColor = Color.white; subStyle.hover.textColor = subStyle.normal.textColor;
         GUI.Label(new Rect(0, rect.yMax, Screen.width, 50f * scale), sub, subStyle);
 
         if (buttonStyle == null) buttonStyle = new GUIStyle(GUI.skin.button) { fontStyle = FontStyle.Bold };
@@ -172,7 +172,7 @@ public class MatchState : NetworkBehaviour
         }
         else
         {
-            subStyle.normal.textColor = new Color(1f, 1f, 1f, 0.8f);
+            subStyle.normal.textColor = new Color(1f, 1f, 1f, 0.8f); subStyle.hover.textColor = subStyle.normal.textColor;
             GUI.Label(new Rect(0, y, Screen.width, 40f * scale), "Waiting for the host to start a new match...", subStyle);
             y += 60f * scale;
         }

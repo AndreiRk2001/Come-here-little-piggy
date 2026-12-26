@@ -93,13 +93,13 @@ public class Squirrel : NetworkBehaviour
         }
 
         var next = pos + dir * speed * dt;
-        if (!Free(next) || (zone != null && !zone.Contains(next, 0f)))
+        if (!Free(next) || (zone != null && !zone.Contains(next, 0f, zone.WolfInset + 0.6f)))
         {
             PickTarget(pos);
             // try the two sideways directions when fleeing into a tree
             var side = Quaternion.Euler(0f, 90f, 0f) * dir;
             next = pos + side * speed * dt;
-            if (!Free(next) || (zone != null && !zone.Contains(next, 0f))) next = pos - side * speed * dt;
+            if (!Free(next) || (zone != null && !zone.Contains(next, 0f, zone.WolfInset + 0.6f))) next = pos - side * speed * dt;
             if (!Free(next)) return;
         }
         if (TryGround(next, out float y)) next.y = y + 0.2f;
@@ -112,7 +112,7 @@ public class Squirrel : NetworkBehaviour
     {
         retargetAt = Time.time + Random.Range(2f, 5f);
         var candidate = from + Quaternion.Euler(0f, Random.Range(0f, 360f), 0f) * Vector3.forward * Random.Range(4f, wanderRadius);
-        target = zone != null ? zone.Clamp(candidate) : candidate;
+        target = zone != null ? zone.Clamp(candidate, zone.WolfInset + 0.6f) : candidate;   // a squirrel never goes into or through the fog: the Wolf could not follow
     }
 
     private static bool Free(Vector3 p)

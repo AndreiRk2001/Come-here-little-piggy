@@ -2,7 +2,7 @@ using Unity.Netcode;
 using UnityEngine;
 
 /// <summary>
-/// The Apple buff (faster stone gathering). There is only ever ONE of it per player: eating an apple while it runs
+/// The Apple buff (10% faster wood gathering). There is only ever ONE of it per player: eating an apple while it runs
 /// simply sets the end time to "now + duration" again, it never adds time and never stacks.
 ///
 /// The server writes one end time on the network clock; every peer works out the time left from that same clock, so

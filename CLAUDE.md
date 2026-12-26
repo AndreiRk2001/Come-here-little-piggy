@@ -22,9 +22,9 @@ Full design, decisions and open questions: `GAME_DESIGN.md` (read it before sugg
 ## Game rules (decided)
 - Day 300 s, night 180 s (3 min), repeating. Day: Pigs gather and build on the plain; the Wolf is held in the forest. Night: the Wolf hunts.
 - Pigs win (all living ones) when the Wolf dies; the Wolf wins when every Pig is dead. Dead Pigs do not win.
-- Wolf hunger: 3 segments, loses one per night unless it ate a Pig; at 0 it dies. Pig hunger: apples. No healing for now (on purpose, for testing).
+- Wolf hunger: 3 segments, loses one per night unless it ate a Pig; at 0 it dies. Pig hunger: apples. Healing: a Pig eats a healing flower (10 HP, 1 per second, max 3 on the map); the Wolf gets 1 HP per squirrel. Apple buff = 10% faster wood gathering.
 - Pigs: hotbar 1 BUILD, 2 DEMOLISH, 3 STONES. Wolf: 1 SLASH, 2 BLOW. Same key again puts a Pig's tool away.
-- Wolf day: super sprint (double Shift, forest only), squirrels (slash only) give 3 random perk cards.
+- Wolf day: super sprint (double Shift, forest only), squirrels (slash only) heal the Wolf 1 HP each; the first 3 per day also give 3 random perk cards.
 
 ## Testing in the Editor
 - Quick start of a test: `Tools/dev/start-test.ps1` (saves the scene, starts 4 players, chooses the characters); `Tools/dev/reload-clones.ps1` after scene edits. Prefer these over writing new scripts.
@@ -34,7 +34,7 @@ Full design, decisions and open questions: `GAME_DESIGN.md` (read it before sugg
 - Multiplayer Play Mode clones (Player 2/3/4) keep a stale copy of the scene: after scene edits, stop the scenario, run on each clone `unity command --instance "Player N" eval` that opens Main with `OpenScene(..., Single)`, then start the scenario.
 - A modal dialog in any editor (e.g. "License revoked") blocks evals until the user clicks OK.
 - The cave is built by hand in the scene (object `Cave`); `Piggy > Build the cave in the scene` rebuilds it. Graphics presets (HIGH/MEDIUM/LOW, chosen in Esc > Options > Graphics) change shadows, render scale and tree/grass distance; trees are culled per instance in ForestGenerator.
-- Menu **Piggy > Auto-start network in Editor** turns the automatic host/join off, so the real menu (Host online / Join with a Relay code) can be tested. Relay code exists but was never run against the real service.
+- Pressing Play in the Editor now shows the real main menu (Play > Host / Join with a Relay code, Options, Exit). `Tools/dev/start-test.ps1` allows an automatic start for 3 minutes (`autostart-once.cs`); menu **Piggy > Auto-start network in Editor** forces the automatic host/join on (default off). Relay code exists but was never run against the real service.
 
 ## Technical gotchas
 - **Do not add new in-scene NetworkObjects** (they fail to spawn on clients). Extra NetworkBehaviours live on the DayNightCycle object (MatchState, AmbientAudio, SquirrelManager, DemolishedProps).
@@ -46,3 +46,6 @@ Full design, decisions and open questions: `GAME_DESIGN.md` (read it before sugg
 - Serialized field values in prefabs/scene override code defaults: when a default changes, rename the field or change the asset too.
 - Builtin `Sphere.fbx` meshes are 2x size: use `CreatePrimitive` meshes.
 - `??` on Unity objects is wrong (use explicit null checks).
+
+## How to explain a finished feature
+- Explain it in the CHAT (not in a file), in Romanian, short, so the user can learn: one paragraph per feature, starting with `> ` and a bold title, then what it does and **Cum:** how it is built (files, classes). Example: `> **Adăugare de Flower pentru HP regen** : ce face. **Cum:** ...`

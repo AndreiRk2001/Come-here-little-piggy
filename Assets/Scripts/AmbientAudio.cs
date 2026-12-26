@@ -16,6 +16,11 @@ public class AmbientAudio : MonoBehaviour
     [SerializeField] private AudioClip dayAmbience;
     [SerializeField, Range(0f, 1f)] private float ambienceVolume = 0.5f;
 
+    [Header("Wolf scream (the night begins)")]
+    [Tooltip("Played once, for everybody, at the moment the night begins (loaded from Resources/WolfScream).")]
+    [SerializeField, Range(0f, 1f)] private float screamVolume = 1f;
+    private AudioSource screamSource; private AudioClip scream; private int lastScreamIndex = -1;
+
     [Header("Heartbeat (end of the day)")]
     [SerializeField] private AudioClip heartbeat;
     [Tooltip("The heartbeat starts this many seconds before the day ends.")]
@@ -36,6 +41,8 @@ public class AmbientAudio : MonoBehaviour
         cycle = GetComponent<DayNightCycle>();
         ambienceSource = MakeSource(dayAmbience);
         heartbeatSource = MakeSource(heartbeat);
+        scream = Resources.Load<AudioClip>("WolfScream");
+        screamSource = gameObject.AddComponent<AudioSource>(); screamSource.clip = scream; screamSource.loop = false; screamSource.playOnAwake = false; screamSource.spatialBlend = 0f; screamSource.volume = screamVolume;
     }
 
     private AudioSource MakeSource(AudioClip clip)
@@ -49,6 +56,12 @@ public class AmbientAudio : MonoBehaviour
     {
         float dt = Time.unscaledDeltaTime;
         bool ready = cycle != null && cycle.IsReady;
+        // the Wolf scream: once, as the night begins (not for somebody who joins in the middle of a night)
+        if (ready && scream != null && cycle.Phase == CyclePhase.Night && cycle.PhaseIndex != lastScreamIndex)
+        {
+            lastScreamIndex = cycle.PhaseIndex;
+            if (cycle.PhaseDuration - cycle.Remaining < 3f) screamSource.PlayOneShot(scream, screamVolume);
+        }
 
         // heartbeat: only in the last seconds of a day, only for someone it warns
         float heartbeatTarget = 0f;

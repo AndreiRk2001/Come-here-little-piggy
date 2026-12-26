@@ -14,18 +14,18 @@ public class StoneProjectile : MonoBehaviour
     private bool isServer;
     private ulong throwerId;
     private int damage;
-    private float slowSeconds, slowFactor, stunSeconds;
+    private float slowSeconds, slowFactor, stunSeconds, sizeFactor = 1f;
     private Material material;
     private Vector3 start;
 
-    public static void Launch(Vector3 position, Vector3 velocity, float gravity, bool isServer, ulong throwerId, int damage, float slowSeconds, float slowFactor, float stunSeconds)
+    public static void Launch(Vector3 position, Vector3 velocity, float gravity, bool isServer, ulong throwerId, int damage, float slowSeconds, float slowFactor, float stunSeconds, float sizeFactor = 1f)
     {
         // built WITHOUT a collider (a collider destroyed "later" would still push the thrower for a frame): the flight is tested with sphere casts
         var temp = GameObject.CreatePrimitive(PrimitiveType.Sphere); var sphereMesh = temp.GetComponent<MeshFilter>().sharedMesh; DestroyImmediate(temp);
         var go = new GameObject("ThrownStone");
         go.AddComponent<MeshFilter>().sharedMesh = sphereMesh; go.AddComponent<MeshRenderer>();
         go.transform.position = position;
-        go.transform.localScale = new Vector3(0.34f, 0.26f, 0.3f);   // a bit flat, like a stone
+        go.transform.localScale = new Vector3(0.34f, 0.26f, 0.3f) * sizeFactor;   // a bit flat, like a stone
         var renderer = go.GetComponent<MeshRenderer>();
         renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         var shader = Shader.Find("Universal Render Pipeline/Unlit");   // unlit: easy to see in any light, also at night
@@ -37,7 +37,7 @@ public class StoneProjectile : MonoBehaviour
             renderer.sharedMaterial = stone.material;
         }
         stone.velocity = velocity; stone.gravity = gravity; stone.isServer = isServer; stone.throwerId = throwerId;
-        stone.damage = damage; stone.slowSeconds = slowSeconds; stone.slowFactor = slowFactor; stone.stunSeconds = stunSeconds; stone.radius = 0.14f;
+        stone.damage = damage; stone.slowSeconds = slowSeconds; stone.slowFactor = slowFactor; stone.stunSeconds = stunSeconds; stone.radius = 0.14f * sizeFactor; stone.sizeFactor = sizeFactor;
         stone.start = position;
 #if UNITY_EDITOR
         Debug.Log("[stone] launched on " + (isServer ? "the server" : "a client") + " at " + position.ToString("0.0") + " speed " + velocity.magnitude.ToString("0.0"));
@@ -98,7 +98,7 @@ public class StoneProjectile : MonoBehaviour
             {
                 Vector3 p = Vector3.Lerp(from, to, i / 4f);
                 float d = DistanceToSegment(p, a, b);
-                if (d <= body.radius + 0.35f) { Strike(c); return true; }
+                if (d <= body.radius + 0.35f * sizeFactor) { Strike(c); return true; }
             }
         }
         return false;

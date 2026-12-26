@@ -24,6 +24,9 @@ public class FallenApple : NetworkBehaviour
     private readonly NetworkVariable<int> slot = new NetworkVariable<int>(-1);
     private readonly NetworkVariable<double> fellAt = new NetworkVariable<double>(0d);
     private readonly NetworkVariable<bool> landed = new NetworkVariable<bool>(false);
+    private readonly NetworkVariable<bool> golden = new NetworkVariable<bool>(false);
+    private bool pendingGolden;
+    public bool Golden => golden.Value;
 
     private float pendingRipeness; private int pendingSlot = -1;
     private Material material;
@@ -41,7 +44,7 @@ public class FallenApple : NetworkBehaviour
     public float Radius => radius;
 
     /// <summary>Server only, before Spawn().</summary>
-    public void ServerInit(int treeSlot, float ripenessAtFall) { pendingSlot = treeSlot; pendingRipeness = ripenessAtFall; }
+    public void ServerInit(int treeSlot, float ripenessAtFall, bool isGolden = false) { pendingSlot = treeSlot; pendingRipeness = ripenessAtFall; pendingGolden = isGolden; }
 
     private void Awake() => body = GetComponent<Rigidbody>();
 
@@ -49,7 +52,7 @@ public class FallenApple : NetworkBehaviour
     {
         if (IsServer)
         {
-            slot.Value = pendingSlot; ripeness.Value = pendingRipeness;
+            slot.Value = pendingSlot; ripeness.Value = pendingRipeness; golden.Value = pendingGolden;
             fellAt.Value = NetworkManager.ServerTime.Time;
         }
 
@@ -70,8 +73,15 @@ public class FallenApple : NetworkBehaviour
         var r = go.AddComponent<MeshRenderer>();
         material = AppleTrees.MakeMaterial();
         AppleTrees.SetColor(material, AppleTrees.RipenessColor(ripeness.Value));
+        if (golden.Value)
+        {
+            AppleTrees.SetColor(material, AppleTrees.GoldColor);
+            if (material.HasProperty("_EmissionColor")) { material.EnableKeyword("_EMISSION"); material.SetColor("_EmissionColor", new Color(0.8f, 0.55f, 0.05f)); }
+            var lg = new GameObject("GlowLight") { hideFlags = HideFlags.DontSave }; lg.transform.SetParent(transform, false);
+            var light = lg.AddComponent<Light>(); light.type = LightType.Point; light.color = new Color(1f, 0.85f, 0.3f); light.range = 3.5f; light.intensity = 0.9f; light.shadows = LightShadows.None;
+        }
         r.sharedMaterial = material;
-        go.transform.localScale = Vector3.one * radius * 2f * AppleTrees.GrowthScale(ripeness.Value);
+        go.transform.localScale = Vector3.one * radius * 2f * AppleTrees.GrowthScale(ripeness.Value) * (golden.Value ? 1.25f : 1f);
 
         // tell the tree this apple came from that the apple is gone from its branch (every peer, incl. late joiners)
         var trees = FindAnyObjectByType<AppleTrees>();

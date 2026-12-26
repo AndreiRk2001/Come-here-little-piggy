@@ -146,16 +146,28 @@ public class PlayerCharacter : NetworkBehaviour
         };
         nameStyle.normal.textColor = Color.white;
 
+        // two groups: the Wolf on its own on the left, the Pigs on the right under their own title
         const float cube = 130f, gap = 40f;
-        float total = options.Length * cube + (options.Length - 1) * gap;
-        float startX = (sw - total) * 0.5f;
-        float cubeY = sh * 0.5f - cube * 0.5f;
+        int wolfCount = 0, pigCount = 0;
+        for (int i = 0; i < options.Length; i++) { if (options[i].usesWolfController) wolfCount++; else pigCount++; }
+        float wolfW = wolfCount * cube + Mathf.Max(0, wolfCount - 1) * gap, pigW = pigCount * cube + Mathf.Max(0, pigCount - 1) * gap;
+        float panelPad = 36f, between = 90f;
+        float totalW = wolfW + pigW + panelPad * 4f + between;
+        float left = (sw - totalW) * 0.5f, cubeY = sh * 0.5f - cube * 0.5f;
+        var wolfPanel = new Rect(left, cubeY - 100f, wolfW + panelPad * 2f, cube + 230f);
+        var pigPanel = new Rect(wolfPanel.xMax + between, cubeY - 100f, pigW + panelPad * 2f, cube + 230f);
+        GUI.color = new Color(0f, 0f, 0f, 0.35f); GUI.DrawTexture(wolfPanel, Texture2D.whiteTexture); GUI.DrawTexture(pigPanel, Texture2D.whiteTexture); GUI.color = Color.white;
+        GUI.Label(new Rect(0, cubeY - 190f, sw, 50f), "Choose your character", title);
+        var groupTitle = new GUIStyle(title) { fontSize = 28 };
+        GUI.Label(new Rect(wolfPanel.x, wolfPanel.y + 10f, wolfPanel.width, 44f), "THE WOLF", groupTitle);
+        GUI.Label(new Rect(pigPanel.x, pigPanel.y + 10f, pigPanel.width, 44f), "PIGS", groupTitle);
 
-        GUI.Label(new Rect(0, cubeY - 110f, sw, 50f), "Choose your character", title);
-
+        int wolfSlot = 0, pigSlot = 0;
         for (int i = 0; i < options.Length; i++)
         {
-            var rect = new Rect(startX + i * (cube + gap), cubeY, cube, cube);
+            bool isWolfOption = options[i].usesWolfController;
+            var panel = isWolfOption ? wolfPanel : pigPanel; int slot = isWolfOption ? wolfSlot++ : pigSlot++;
+            var rect = new Rect(panel.x + panelPad + slot * (cube + gap), cubeY, cube, cube);
             bool taken = IsTaken(i);
             bool hover = !taken && rect.Contains(Event.current.mousePosition);
 

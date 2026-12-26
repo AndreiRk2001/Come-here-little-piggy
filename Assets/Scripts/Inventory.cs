@@ -130,6 +130,7 @@ public class Inventory : NetworkBehaviour
 
     private void OnGUI()
     {
+        if (LobbyHud.Waiting) return;
         if (!IsSpawned || !IsOwner) return;
         if (character != null && !character.HasChosen) return;
 
@@ -153,19 +154,19 @@ public class Inventory : NetworkBehaviour
         if (creative.Value)
         {
             var banner = new GUIStyle(style) { alignment = TextAnchor.UpperCenter, fontSize = Mathf.RoundToInt(26f * scale) };
-            banner.normal.textColor = new Color(0f, 0f, 0f, 0.8f);
+            banner.normal.textColor = new Color(0f, 0f, 0f, 0.8f); banner.hover.textColor = banner.normal.textColor;
             var br = new Rect(0f, 16f * scale, Screen.width, 36f * scale);
             GUI.Label(new Rect(br.x + 1.5f, br.y + 1.5f, br.width, br.height), "CREATIVE MODE  (" + creativeKey + " to turn off)", banner);
-            banner.normal.textColor = new Color(1f, 0.85f, 0.2f);
+            banner.normal.textColor = new Color(1f, 0.85f, 0.2f); banner.hover.textColor = banner.normal.textColor;
             GUI.Label(br, "CREATIVE MODE  (" + creativeKey + " to turn off)", banner);
         }
     }
 
     private void DrawShadowed(Rect r, string text)
     {
-        style.normal.textColor = new Color(0f, 0f, 0f, 0.8f);
+        style.normal.textColor = new Color(0f, 0f, 0f, 0.8f); style.hover.textColor = style.normal.textColor;
         GUI.Label(new Rect(r.x + 1.5f, r.y + 1.5f, r.width, r.height), text, style);
-        style.normal.textColor = Color.white;
+        style.normal.textColor = Color.white; style.hover.textColor = style.normal.textColor;
         GUI.Label(r, text, style);
     }
 }

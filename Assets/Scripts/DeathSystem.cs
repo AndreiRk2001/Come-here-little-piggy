@@ -149,7 +149,7 @@ public class DeathSystem : NetworkBehaviour
         if (spectating)
         {
             var hint = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(18f * Mathf.Clamp(Screen.height / 1080f, 1f, 2f)) };
-            hint.normal.textColor = new Color(1f, 0.85f, 0.6f);
+            hint.normal.textColor = new Color(1f, 0.85f, 0.6f); hint.hover.textColor = hint.normal.textColor;
             GUI.Label(new Rect(0, Screen.height - 70f, Screen.width, 30f), "SPECTATING   -   WASD fly, Space / Ctrl up / down, Shift faster, Esc menu", hint);
             return;
         }    // the result screen takes over (and nobody can revive after the end)
@@ -164,11 +164,11 @@ public class DeathSystem : NetworkBehaviour
 
         if (titleStyle == null) titleStyle = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
         titleStyle.fontSize = Mathf.RoundToInt(54f * scale);
-        titleStyle.normal.textColor = new Color(0f, 0f, 0f, 0.9f);
+        titleStyle.normal.textColor = new Color(0f, 0f, 0f, 0.9f); titleStyle.hover.textColor = titleStyle.normal.textColor;
         var title = new Rect(0, Screen.height * 0.28f, Screen.width, 90f * scale);
         string message = health.Cause == DeathCause.Hunger ? hungerDeathMessage : deathMessage;   // the cause is synced with the death
         GUI.Label(new Rect(title.x + 3f, title.y + 3f, title.width, title.height), message, titleStyle);
-        titleStyle.normal.textColor = new Color(1f, 0.25f, 0.2f);
+        titleStyle.normal.textColor = new Color(1f, 0.25f, 0.2f); titleStyle.hover.textColor = titleStyle.normal.textColor;
         GUI.Label(title, message, titleStyle);
 
         if (buttonStyle == null) buttonStyle = new GUIStyle(GUI.skin.button) { fontStyle = FontStyle.Bold };

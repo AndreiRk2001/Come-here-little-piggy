@@ -62,7 +62,7 @@ public class Hunger : NetworkBehaviour
         if (IsWolf || !InPlay) return;
 
         if (pigHunger.Value > 0f && pigDepletionPerSecond > 0f)
-            pigHunger.Value = Mathf.Max(0f, pigHunger.Value - pigDepletionPerSecond * Time.deltaTime);
+            pigHunger.Value = Mathf.Max(0f, pigHunger.Value - pigDepletionPerSecond * (TryGetComponent(out FirstPersonController slowPig) && slowPig.HasPerk(FirstPersonController.PerkSlowHunger) ? 0.85f : 1f) * Time.deltaTime);
 
         // An empty stomach is not instant death: health drains steadily until the Pig eats (or dies of hunger).
         if (pigHunger.Value <= 0f && starvationDamagePerSecond > 0f)
