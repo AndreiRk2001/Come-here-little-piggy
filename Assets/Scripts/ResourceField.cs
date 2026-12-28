@@ -88,8 +88,8 @@ public class ResourceField : NetworkBehaviour
     private Mesh quadMesh;
 
     [Header("Pickaxe (from the cave)")]
-    [Tooltip("A Pig with the cave pickaxe gathers stone in this share of the time (0.6 = 40% faster).")]
-    [SerializeField, Range(0.2f, 1f)] private float pickaxeStoneFactor = 0.6f;
+    [Tooltip("Gathering SPEED multiplier of a Pig with the cave pickaxe, for stone (1.4 = +40% speed). The time is divided by it. All gathering bonuses work the same way and multiply each other.")]
+    [SerializeField, Range(1f, 3f)] private float pickaxeStoneSpeed = 1.4f;
     [Header("How much of each resource lies in the forest (the rest is on the plain)")]
     [SerializeField, Range(0f, 1f)] private float hayInForest = 0.15f;
     [SerializeField, Range(0f, 1f)] private float woodInForest = 0.55f;
@@ -105,8 +105,10 @@ public class ResourceField : NetworkBehaviour
     [SerializeField] private float hayTimeFactor = 0.6f;
     [SerializeField] private float stoneTimeFactor = 1.5f;
     [Header("Apple buff (wood gathering)")]
-    [Tooltip("While the Apple buff is active, Twigs and Logs take this fraction of the normal time (0.9 = 10% faster).")]
-    [SerializeField, Range(0.3f, 1f)] private float woodBuffFactor = 0.9f;
+    [Tooltip("Gathering SPEED multiplier of the Apple buff, for Twigs and Logs (1.10 = +10% speed). The time is divided by it.")]
+    [SerializeField, Range(1f, 3f)] private float appleWoodSpeed = 1.10f;
+    [Tooltip("Gathering SPEED multiplier of the FASTER GATHERING augment, for everything (1.10 = +10% speed).")]
+    [SerializeField, Range(1f, 3f)] private float augmentGatherSpeed = 1.10f;
     [Tooltip("Extra distance the SERVER allows on top of interactDistance (network latency, object size).")]
     [SerializeField] private float serverDistanceTolerance = 1.8f;
 
@@ -187,17 +189,20 @@ public class ResourceField : NetworkBehaviour
 
     /// <summary>
     /// The duration for one player: the base value, except while that player has the Apple buff. Then wood (Twigs and Logs) takes
-    /// woodBuffFactor of the normal time. Nothing else changes and no base value
+    /// appleWoodSpeed (as a speed multiplier). Nothing else changes and no base value
     /// is ever overwritten, so when the buff ends the original durations apply again by themselves.
     /// </summary>
     public float GatherSecondsFor(int id, ResourceGatherer who)
     {
-        float baseSeconds = GatherSeconds(id);
-        if (who != null && who.TryGetComponent(out FirstPersonController pickPig) && pickPig.HasPickaxe && (nodes[id].type == ResourceType.Pebble || nodes[id].type == ResourceType.Rock)) baseSeconds *= pickaxeStoneFactor;   // the pickaxe from the cave
-        if (who != null && who.TryGetComponent(out FirstPersonController gatherPig) && gatherPig.HasPerk(FirstPersonController.PerkGather)) baseSeconds *= 0.9f;   // the FASTER GATHERING augment: 10% off everything (it stacks with the pickaxe and the apple)
-        if (who == null || !who.TryGetComponent(out AppleBuff buff) || !buff.IsActive) return baseSeconds;
-        var type = nodes[id].type;
-        return (type == ResourceType.Twig || type == ResourceType.Log) ? baseSeconds * woodBuffFactor : baseSeconds;   // only wood is faster
+        float speed = 1f;   // every gathering bonus is a speed multiplier; they multiply each other (PROVISIONAL) and the time is the base time divided by the total
+        var type = nodes[id].type; bool stone = type == ResourceType.Pebble || type == ResourceType.Rock;
+        if (who != null && who.TryGetComponent(out FirstPersonController pig))
+        {
+            if (stone && pig.HasPickaxe) speed *= pickaxeStoneSpeed;
+            if (pig.HasPerk(FirstPersonController.PerkGather)) speed *= augmentGatherSpeed;
+        }
+        if (who != null && who.TryGetComponent(out AppleBuff buff) && buff.IsActive && (type == ResourceType.Twig || type == ResourceType.Log)) speed *= appleWoodSpeed;
+        return GatherSeconds(id) / speed;
     }
 
     public bool TryGetNode(Collider collider, out int id) => byCollider.TryGetValue(collider, out id);

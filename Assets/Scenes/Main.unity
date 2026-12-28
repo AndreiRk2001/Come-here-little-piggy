@@ -20310,7 +20310,7 @@ MonoBehaviour:
   sparkleHayBundles: 1
   sparkleSmall: {x: 0.5, y: 0.56}
   sparkleSizes: {x: 0.28, y: 0.7, z: 0.5, w: 0.7}
-  pickaxeStoneFactor: 0.6
+  pickaxeStoneSpeed: 1.4
   hayInForest: 0.15
   woodInForest: 0.55
   stoneInForest: 0.75
@@ -20320,7 +20320,8 @@ MonoBehaviour:
   largeGatherSeconds: 7
   hayTimeFactor: 0.6
   stoneTimeFactor: 1.5
-  woodBuffFactor: 0.9
+  appleWoodSpeed: 1.1
+  augmentGatherSpeed: 1.1
   serverDistanceTolerance: 1.8
   twigWood: {x: 1, y: 2}
   pebbleStone: {x: 1, y: 2}
@@ -27766,6 +27767,7 @@ MonoBehaviour:
   startStagger: 0.25
   regrowDelaySeconds: 30
   appleDiameter: 0.375
+  goldenSlotCount: 2
   fallenApplePrefab: {fileID: 1513704513967293881, guid: 64c64147d4a07614ea411ae96aadad26, type: 3}
   fallIntervalSeconds: {x: 45, y: 90}
   maxFallenApples: 5
@@ -47540,7 +47542,7 @@ MonoBehaviour:
   maxPerDay: 2
   appearBetween: {x: 0.12, y: 0.85}
   countChances: {x: 0.2, y: 0.4, z: 0.4}
-  appleSize: 0.45
+  naturalFallAfter: {x: 0.12, y: 0.3}
 --- !u!1001 &1886433578
 PrefabInstance:
   m_ObjectHideFlags: 0

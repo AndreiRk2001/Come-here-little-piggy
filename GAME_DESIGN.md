@@ -1,6 +1,6 @@
 # Come Here Little Piggy: game design
 
-Status: prototype. Last updated 2026-12-24. Marks: **[done]** in the game, **[decided]** decided but not built, **[open]** to discuss.
+Status: prototype. Last updated 2026-12-28. Marks: **[done]** in the game, **[decided]** decided but not built, **[open]** to discuss.
 
 ## 1. Premise
 Asymmetric multiplayer survival / PvP for 4 players: one **Wolf** and three **Pigs** (Nif-Nif, Nuf-Nuf, Naf-Naf).
@@ -39,6 +39,16 @@ Feelings to aim for
 - Apple buff: 10% faster wood gathering for 15 s (before: stone). [done]
 - Squirrels: only 3 perk offers per day, the others only heal; they stay out of the fog band. [done]
 - Sabotage between Pigs (a wooden lasso that stuns, a trap hidden under hay): to explore. [open]
+- **Golden apples**
+  - **Decided and implemented [done, to be playtested]:** a golden apple grows on an apple tree. It uses extra branch spots, so the number of normal apples is not reduced. It is rare (about 2 a day at most). It can fall by itself or a stone can knock it down, like any apple. A Pig eats it on the ground with E (held) and gets augment cards (below).
+  - **Implemented but PROVISIONAL (chosen by Claude, not confirmed):** the chances of 0 / 1 / 2 apples a day (20 / 40 / 40%, about 1.2 a day, probably too many); it appears between 10% and 70% of the day; it falls by itself 12-30% of a day after it appears; only by day; every golden apple (hanging or fallen) is gone when the night starts; it gives no hunger and no wood buff. All values are in the Inspector (`GoldenApples`, `AppleTrees`).
+  - **Fallen golden apples:** a fallen golden apple has no timer of its own: it stays on the ground only until the end of the day (eaten, or removed when the night starts). A golden apple that appears or falls late in the day therefore may exist for only a short time. No minimum lifetime is guaranteed.
+- **Pig augments**
+  - **Decided [confirmed]:** after eating a golden apple the Pig gets 3 random cards (not owned yet), after the same short delay as the Wolf's squirrel cards, with a GIVE UP button and no timeout. The augments are permanent. **BIGGER ROCK:** bigger stone and hitbox, +2 s stun; the throw cooldown stays NORMAL (5 s, no penalty). **SMALLER:** -25% body size and hitbox. **FASTER GATHERING:** +10% gathering speed for everything: the gather speed is multiplied by 1.10, so a gather time is divided by 1.10 (not reduced by 10%). With the pickaxe (stone +40% speed) and the apple (wood +10% speed) the speed multipliers multiply: wood with apple = 1.10 x 1.10 = 1.21x, stone with pickaxe = 1.10 x 1.40 = 1.54x.
+  - **Implemented [done, tested by numbers on the host]:** the cards, GIVE UP, permanent augments, SMALLER (-25%), BIGGER ROCK (bigger stone and hitbox, +2 s stun, normal 5 s cooldown) and FASTER GATHERING. **All gathering bonuses now use the same logic:** each is a speed multiplier and the gather time is the base time divided by the product of the multipliers. Pickaxe (stone) 1.40, Apple buff (wood) 1.10, augment (everything) 1.10. Tested: log 7.00 s to 6.36 s (augment), 5.79 s (augment + apple, 1.21x); stone 10.50 s to 7.50 s (pickaxe, 1.40x), 6.82 s (pickaxe + augment, 1.54x). **Change to an old rule:** the pickaxe was coded as 0.6 of the time (about 1.67x speed); it is now exactly +40% speed (1.4x), as the rule "stone gathers 40% faster" says. Not yet tested in the game with hands and mouse.
+  - **PROVISIONAL (not confirmed):** the stone size factor (1.7x); that the bonuses multiply each other (multiplication is used for now; adding them is the alternative); the extra augments SLOW HUNGER (-15% hunger drain), QUICK REPAIR (repair cooldown 3 s instead of 5) and LIGHT FEET (+6% speed); the Pig standing still while it chooses; 3 cards a time.
+- Repair: half of the build cost, 5 s cooldown between repairs. [done, confirmed; not yet verified in a game]
+- **[open] PROVISIONAL / OPEN about golden apples and upgrades:** how a Pig tells a golden apple from a red one that is still ripening (the playtest showed players knocking it down unripe, and nobody found one on the ground); how often they appear (0.6 a day was only a proposal); whether it should also feed; a simple skill tree with 5 points per night survived, instead of or next to the apples; balance (the Wolf gets 3 upgrades a day, the Pigs almost none).
 - Pig upgrades (unlock traps, speed, faster or cheaper building). [decided, not built]
 
 ## 5. Wolf
@@ -58,7 +68,7 @@ Feelings to aim for
 - Win condition when Pigs compete: today the Pigs only win together (by the Wolf dying).
 - What a Pig needs to feel hunted besides the Wolf (healing, traps, sabotage).
 - What the Wolf does by day beyond squirrels and the super sprint.
-- Balance of everything: no human playtest yet.
+- Balance of everything: the first playtest showed the Wolf winning almost always and the Pigs dying every time. [open]
 - What happens when a player leaves (a Pig, the Wolf).
 
 ## 8. Scope

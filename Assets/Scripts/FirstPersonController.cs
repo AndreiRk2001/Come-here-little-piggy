@@ -104,7 +104,7 @@ public class FirstPersonController : NetworkBehaviour
     /// <summary>The start speed of a stone thrown with this charge (0..1): the same numbers the server uses.</summary>
     public float ThrowSpeedFor(float charge01) => Mathf.Lerp(throwSpeedWeakest, throwSpeedMax, Mathf.Clamp01(charge01));
     public int StoneCost => stoneCost;
-    public float ThrowCooldown => throwCooldown * (HasPerk(PerkBigRock) ? 2f : 1f);   // the bigger rock has a doubled cooldown
+    public float ThrowCooldown => throwCooldown;   // BIGGER ROCK does not change the cooldown (decided)
     private Vector3 pushVelocity;
     private Vector3 pushTarget; private float pushTargetUntil;
     [Tooltip("How fast the gentle push builds up, m/s per second.")]

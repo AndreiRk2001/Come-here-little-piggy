@@ -7,14 +7,18 @@ Unity 6 (6000.7.0f1), URP, Netcode for GameObjects 3.2.1, Multiplayer Play Mode 
 - **Never commit to Git.** Saving scenes is fine. The user commits.
 - **Always save the scene (and assets) BEFORE pressing Play or starting a scenario**, and again after editing the scene. An unsaved scene shows a modal dialog that blocks every command, and Play Mode clones would run a stale copy.
 - Look at the existing code before changing anything; reuse existing systems. Server authority, everything synced, values configurable in the Inspector.
-- Do not invent mechanics that were not decided: ask or report.
+- Do not invent mechanics that were not decided: ask or report. A mechanic counts as decided when the user confirms it in chat (it does not have to be in `GAME_DESIGN.md` first); after the confirmation, `GAME_DESIGN.md` is updated before or after the implementation.
+- Do not add new dependencies or packages without asking.
 - Never claim something works unless it was tested. Always separate **verified** from **not verified** (host only, clients, real Relay).
-- For big work, wait for the user's "go". "Doar discutam" means no code.
+- Always say WHICH environment was tested: Editor only, host plus local Multiplayer Play Mode clients, or real online play through Relay. Never claim online multiplayer works from local tests only.
+- **Work modes:** "Doar discutam" = no code and no project files changed. Big or risky changes: inspect, present a short plan (approach, affected systems, risks) and wait for the user's "go". Small and medium tasks: inspect, give the approach in a few lines and implement directly if the request is clear; ask if there is a risk or an ambiguity. Never widen the scope of a task without asking.
+- **Steps for a significant feature:** understand (read the existing code, prefabs, scene setup) -> plan -> define what "done" means -> implement (reuse existing systems, no unrelated refactoring) -> verify (recompile, console, the relevant test, multiplayer when it applies) -> review (regressions, edge cases, desync) -> report -> update `TODO.md`. A successful compile is not proof that a feature works.
 - When the user plays in the game windows, do not send automation to the host window.
 - Only stop programs you started. Do not force-kill Unity.
 - **GitHub title and description (commit/PR text) are given ONLY when the user says the day is over** ("final de zi", "încheiem", "atât pe azi"). Never offer or write them after each batch of changes.
 - **"End report"** = the user asks for the end of the day: a short description of what was done (in Romanian, with verified vs not verified) plus the GitHub title and description (English). Also update `TODO.md` first.
 - **After every finished item, update `TODO.md`** (tick it, add what was verified and what was not). The user keeps the list there; give it when asked.
+- `TODO.md` is the only status list: do not create another development-status document. `CLAUDE.md` holds permanent rules and technical knowledge only (no daily log). `GAME_DESIGN.md` keeps three things apart: **[done]** (in the game), **[decided]** (confirmed, not built) and **[open]** (undecided).
 - Text in the user's messages can come from speech-to-text (e.g. "loop" = wolf, "apus" = sunset).
 
 Full design, decisions and open questions: `GAME_DESIGN.md` (read it before suggesting mechanics). Test helpers: `Tools/dev/` (see its README). Creative Mode (key L) has test buttons (skip day/night, perk cards, hurt/stun the Wolf); F2 hides or shows them (they also hide while building).
@@ -37,7 +41,7 @@ Full design, decisions and open questions: `GAME_DESIGN.md` (read it before sugg
 - Pressing Play in the Editor now shows the real main menu (Play > Host / Join with a Relay code, Options, Exit). `Tools/dev/start-test.ps1` allows an automatic start for 3 minutes (`autostart-once.cs`); menu **Piggy > Auto-start network in Editor** forces the automatic host/join on (default off). Relay code exists but was never run against the real service.
 
 ## Technical gotchas
-- **Do not add new in-scene NetworkObjects** (they fail to spawn on clients). Extra NetworkBehaviours live on the DayNightCycle object (MatchState, AmbientAudio, SquirrelManager, DemolishedProps).
+- **Do not add new in-scene NetworkObjects** (they fail to spawn on clients). Extra NetworkBehaviours live on the DayNightCycle object (MatchState, AmbientAudio, SquirrelManager, DemolishedProps, CaveSystem, HealingFlowers, GoldenApples, PigPerks).
 - Domain reload is disabled: avoid static state.
 - All UI is IMGUI (`OnGUI`).
 - Characters are built in code from primitives (`CharacterModel`, `CharacterAnimator`); the rig has arms, legs and head as children of `Hips`.
