@@ -79,6 +79,7 @@ public class PlayerCharacter : NetworkBehaviour
         {
             var bar = GetComponent<Hotbar>();
             if (chosen) { if (bar == null) bar = gameObject.AddComponent<Hotbar>(); bar.Configure(modelWolf); }
+            if (chosen && !modelWolf && GetComponent<SkillTreeUI>() == null) gameObject.AddComponent<SkillTreeUI>();   // Y opens the (placeholder) Pig skill tree
         }
 
         // Exactly one controller runs per player. This happens on every copy (owner and remote), so remote
@@ -137,14 +138,14 @@ public class PlayerCharacter : NetworkBehaviour
             fontStyle = FontStyle.Bold,
             alignment = TextAnchor.MiddleCenter
         };
-        title.normal.textColor = Color.white;
+        title.normal.textColor = Color.white; title.hover.textColor = title.active.textColor = title.normal.textColor;
 
         var nameStyle = new GUIStyle(GUI.skin.label)
         {
             fontSize = 22,
             alignment = TextAnchor.UpperCenter
         };
-        nameStyle.normal.textColor = Color.white;
+        nameStyle.normal.textColor = Color.white; nameStyle.hover.textColor = nameStyle.active.textColor = nameStyle.normal.textColor;
 
         // two groups: the Wolf on its own on the left, the Pigs on the right under their own title
         const float cube = 130f, gap = 40f;

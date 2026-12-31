@@ -481,7 +481,8 @@ public class DayNightCycle : NetworkBehaviour
         bool nowStarted = started.Value;
         var local = NetworkManager != null && NetworkManager.LocalClient != null ? NetworkManager.LocalClient.PlayerObject : null;
         bool chosen = local != null && local.TryGetComponent(out PlayerCharacter pc) && pc.HasChosen;
-        if (!nowStarted && chosen) { if (Cursor.lockState != CursorLockMode.None) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; } }
+        // In the lobby the mouse is free for everybody, also for a player still on the selection screen (after a restart nothing else frees it).
+        if (!nowStarted && local != null) { if (Cursor.lockState != CursorLockMode.None) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; } }
         else if (nowStarted && !wasStarted && chosen) { Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false; }
         wasStarted = nowStarted;
     }
@@ -503,7 +504,7 @@ public class DayNightCycle : NetworkBehaviour
         if (chosen < n) { GUI.Label(new Rect(box.x, box.y + 58f * scale, w, 28f * scale), "The match starts when everyone has chosen.", style); return; }
         if (wolfDrawAt.Value > 0d)
         {
-            style.fontStyle = FontStyle.Bold; style.normal.textColor = new Color(1f, 0.5f, 0.45f);
+            style.fontStyle = FontStyle.Bold; style.normal.textColor = new Color(1f, 0.5f, 0.45f); style.hover.textColor = style.active.textColor = style.normal.textColor;
             GUI.Label(new Rect(box.x, box.y + 58f * scale, w, 28f * scale), "Nobody chose the Wolf: someone must be the bad guy...", style);
             return;
         }
@@ -573,7 +574,7 @@ public class DayNightCycle : NetworkBehaviour
     private static void DrawOutlined(Rect rect, string text, GUIStyle style, Color color)
     {
         style.hover.textColor = color; style.active.textColor = color; style.focused.textColor = color;   // no white "hover" colour when the mouse is over the strip
-        style.normal.textColor = new Color(0f, 0f, 0f, color.a);
+        style.normal.textColor = new Color(0f, 0f, 0f, color.a); style.hover.textColor = style.active.textColor = style.normal.textColor;
         style.hover.textColor = style.normal.textColor;   // the outline stays black under the mouse too
         foreach (var o in new[] { new Vector2(1.5f, 1.5f), new Vector2(-1.5f, 1.5f), new Vector2(1.5f, -1.5f), new Vector2(-1.5f, -1.5f) })
             GUI.Label(new Rect(rect.x + o.x, rect.y + o.y, rect.width, rect.height), text, style);

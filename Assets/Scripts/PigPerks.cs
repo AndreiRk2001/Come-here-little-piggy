@@ -12,7 +12,7 @@ public class PigPerks : NetworkBehaviour
     public static string[] Names => new[] { "BIGGER ROCK", "SMALLER", "FASTER GATHERING", "SLOW HUNGER", "QUICK REPAIR", "LIGHT FEET" };
     public static string[] Texts => new[]
     {
-        "Your stone is bigger and easier to hit with, and it stuns 2 s longer, but its cooldown is doubled.",
+        "Your stone is bigger and easier to hit with, and it stuns 2 s longer.",   // the cooldown is NOT doubled (decided)
         "You are 25% smaller: your body and your hitbox.",
         "You gather everything 10% faster. It stacks with the pickaxe and the apple.",
         "Your hunger drains 15% slower.",
@@ -20,7 +20,7 @@ public class PigPerks : NetworkBehaviour
         "You walk 6% faster.",
     };
     /// <summary>True while a card window is open on this screen (the Pig stands still).</summary>
-    public static bool OfferOpen => Shader.GetGlobalFloat("_PigOfferOpen") > 0.5f;
+    public static bool OfferOpen => Shader.GetGlobalFloat("_PigOfferOpen") > 0.5f || SkillTreeUI.IsOpen;   // the skill tree freezes the Pig the same way
 
     [Tooltip("The cards appear this long after the apple is eaten.")]
     [SerializeField] private float offerDelaySeconds = 0.5f;
@@ -119,7 +119,7 @@ public class PigPerks : NetworkBehaviour
             bool hover = ready && rect.Contains(Event.current.mousePosition);
             GUI.color = hover ? new Color(0.38f, 0.32f, 0.12f, 0.97f) : new Color(0.14f, 0.14f, 0.17f, 0.97f); GUI.DrawTexture(rect, Texture2D.whiteTexture);
             GUI.color = new Color(1f, 0.82f, 0.2f); GUI.DrawTexture(new Rect(rect.x, rect.y, rect.width, 6f * scale), Texture2D.whiteTexture); GUI.color = Color.white;
-            nameStyle.normal.textColor = Color.white; textStyle.normal.textColor = new Color(0.88f, 0.88f, 0.9f); tagStyle.normal.textColor = new Color(1f, 0.88f, 0.3f);
+            nameStyle.normal.textColor = Color.white; nameStyle.hover.textColor = nameStyle.active.textColor = nameStyle.normal.textColor; textStyle.normal.textColor = new Color(0.88f, 0.88f, 0.9f); textStyle.hover.textColor = textStyle.active.textColor = textStyle.normal.textColor; tagStyle.normal.textColor = new Color(1f, 0.88f, 0.3f); tagStyle.hover.textColor = tagStyle.active.textColor = tagStyle.normal.textColor;
             nameStyle.hover.textColor = nameStyle.normal.textColor; textStyle.hover.textColor = textStyle.normal.textColor; tagStyle.hover.textColor = tagStyle.normal.textColor;
             GUI.Label(new Rect(rect.x + 12f, rect.y + 40f * scale, rect.width - 24f, 90f * scale), names[shown[i]], nameStyle);
             GUI.Label(new Rect(rect.x + 20f, rect.y + 150f * scale, rect.width - 40f, 170f * scale), texts[shown[i]], textStyle);

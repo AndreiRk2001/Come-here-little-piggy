@@ -245,7 +245,7 @@ public class BushField : MonoBehaviour
 
         var hint = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(20f * Mathf.Clamp(Screen.height / 1080f, 1f, 2f)) };
         var rect = new Rect(0f, Screen.height * 0.8f, Screen.width, 36f);
-        hint.normal.textColor = Color.black; GUI.Label(new Rect(rect.x + 1.5f, rect.y + 1.5f, rect.width, rect.height), "HIDDEN  -  MOVE TO LEAVE THE BUSH", hint);
-        hint.normal.textColor = new Color(0.8f, 1f, 0.8f); GUI.Label(rect, "HIDDEN  -  MOVE TO LEAVE THE BUSH", hint);
+        hint.normal.textColor = Color.black; hint.hover.textColor = hint.active.textColor = hint.normal.textColor; GUI.Label(new Rect(rect.x + 1.5f, rect.y + 1.5f, rect.width, rect.height), "HIDDEN  -  MOVE TO LEAVE THE BUSH", hint);
+        hint.normal.textColor = new Color(0.8f, 1f, 0.8f); hint.hover.textColor = hint.active.textColor = hint.normal.textColor; GUI.Label(rect, "HIDDEN  -  MOVE TO LEAVE THE BUSH", hint);
     }
 }

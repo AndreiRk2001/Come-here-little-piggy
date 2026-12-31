@@ -25,6 +25,8 @@ public class MatchState : NetworkBehaviour
     private readonly NetworkVariable<byte> phase = new NetworkVariable<byte>((byte)MatchPhase.Playing);
     private readonly NetworkVariable<byte> winner = new NetworkVariable<byte>((byte)MatchWinner.None);
 
+    private readonly NetworkVariable<byte> wolfDeathCause = new NetworkVariable<byte>((byte)DeathCause.None);   // why the Wolf died (the result screen says so)
+
     private float wolfWinStart;
     private GUIStyle titleStyle, subStyle, buttonStyle;
     private NetworkMenu menu;
@@ -38,7 +40,7 @@ public class MatchState : NetworkBehaviour
 
     public override void OnNetworkSpawn()
     {
-        if (IsServer) { phase.Value = (byte)MatchPhase.Playing; winner.Value = (byte)MatchWinner.None; }
+        if (IsServer) { phase.Value = (byte)MatchPhase.Playing; winner.Value = (byte)MatchWinner.None; wolfDeathCause.Value = (byte)DeathCause.None; }
     }
 
     private void Update()
@@ -59,6 +61,7 @@ public class MatchState : NetworkBehaviour
         if (phase.Value == (byte)MatchPhase.Over) return;
 
         int unchosen = 0, wolves = 0, wolvesAlive = 0, pigs = 0, pigsAlive = 0;
+        var wolfCause = DeathCause.None;
         foreach (var client in NetworkManager.ConnectedClientsList)
         {
             var player = client.PlayerObject;
@@ -66,13 +69,13 @@ public class MatchState : NetworkBehaviour
             if (!character.HasChosen) { unchosen++; continue; }
             bool alive = player.TryGetComponent(out Health health) && health.IsAlive;
             bool isWolf = player.TryGetComponent(out WolfController wolf) && wolf.IsActiveWolf;
-            if (isWolf) { wolves++; if (alive) wolvesAlive++; }
+            if (isWolf) { wolves++; if (alive) wolvesAlive++; else if (health != null) wolfCause = health.Cause; }
             else { pigs++; if (alive) pigsAlive++; }
         }
 
         if (unchosen > 0 || wolves == 0 || pigs == 0) { CancelWolfWin(); return; }
 
-        if (wolvesAlive == 0) { Finish(MatchWinner.Pigs); return; }
+        if (wolvesAlive == 0) { wolfDeathCause.Value = (byte)wolfCause; Finish(MatchWinner.Pigs); return; }
 
         if (pigsAlive == 0)
         {
@@ -110,24 +113,38 @@ public class MatchState : NetworkBehaviour
         restarting = true;
 
         var nm = NetworkManager;
+
+        // Every old player goes away BEFORE the scene reloads. Otherwise the old players (who still "have chosen") would exist
+        // while the new lobby is already running, so it would think everybody had chosen and start the match at once.
+        foreach (var client in new System.Collections.Generic.List<Unity.Netcode.NetworkClient>(nm.ConnectedClientsList))
+            if (client.PlayerObject != null) client.PlayerObject.Despawn(true);
+
+        // Each player gets a fresh object as soon as THEIR copy of the scene has loaded (a slow client no longer holds the others back).
+        var spawned = new System.Collections.Generic.HashSet<ulong>();
+        void SpawnFor(ulong clientId)
+        {
+            if (spawned.Contains(clientId) || !nm.ConnectedClients.ContainsKey(clientId)) return;
+            spawned.Add(clientId);
+            var instance = Instantiate(nm.NetworkConfig.PlayerPrefab);
+            instance.GetComponent<NetworkObject>().SpawnAsPlayerObject(clientId, true);
+        }
+        void OnClientLoaded(ulong clientId, string sceneName, UnityEngine.SceneManagement.LoadSceneMode mode) => SpawnFor(clientId);
         void OnLoaded(string sceneName, UnityEngine.SceneManagement.LoadSceneMode mode, System.Collections.Generic.List<ulong> completed, System.Collections.Generic.List<ulong> timedOut)
         {
             nm.SceneManager.OnLoadEventCompleted -= OnLoaded;
-            var prefab = nm.NetworkConfig.PlayerPrefab;
-            foreach (var client in new System.Collections.Generic.List<Unity.Netcode.NetworkClient>(nm.ConnectedClientsList))
-            {
-                if (client.PlayerObject != null) client.PlayerObject.Despawn(true);
-                var instance = Instantiate(prefab);
-                instance.GetComponent<NetworkObject>().SpawnAsPlayerObject(client.ClientId, true);
-            }
+            nm.SceneManager.OnLoadComplete -= OnClientLoaded;
+            foreach (var id in completed) SpawnFor(id);   // anything the per-client event missed
         }
+        nm.SceneManager.OnLoadComplete += OnClientLoaded;
         nm.SceneManager.OnLoadEventCompleted += OnLoaded;
         var status = nm.SceneManager.LoadScene(UnityEngine.SceneManagement.SceneManager.GetActiveScene().name, UnityEngine.SceneManagement.LoadSceneMode.Single);
         if (status != SceneEventProgressStatus.Started)
         {
             nm.SceneManager.OnLoadEventCompleted -= OnLoaded;
+            nm.SceneManager.OnLoadComplete -= OnClientLoaded;
             restarting = false;
             Debug.LogWarning("MatchState: restart could not start (" + status + ").");
+            foreach (var client in nm.ConnectedClientsList) SpawnFor(client.ClientId);   // do not leave anybody without a player
         }
     }
 
@@ -151,7 +168,11 @@ public class MatchState : NetworkBehaviour
         subStyle.fontSize = Mathf.RoundToInt(26f * scale);
 
         string title = wolfWon ? "THE WOLF WINS" : "THE PIGS WIN";
-        string sub = wolfWon ? "Every pig was eaten." : "The wolf starved.";
+        var wolfCause = (DeathCause)wolfDeathCause.Value;
+        string sub = wolfWon ? "Every pig was eaten."
+            : wolfCause == DeathCause.Hunger ? "The wolf starved."
+            : wolfCause == DeathCause.Stones ? "The wolf was stoned to death."
+            : "The wolf is dead.";
         var rect = new Rect(0, Screen.height * 0.24f, Screen.width, 110f * scale);
         titleStyle.normal.textColor = new Color(0f, 0f, 0f, 0.9f); titleStyle.hover.textColor = titleStyle.normal.textColor;
         GUI.Label(new Rect(rect.x + 4f, rect.y + 4f, rect.width, rect.height), title, titleStyle);

@@ -96,6 +96,8 @@ public class WolfAttack : NetworkBehaviour
     [SerializeField] private float maxPitchDegrees = 85f;
     [Tooltip("The attack is aimed from where the owner's own screen says the eye is (so it matches the cursor even while sprinting). The server accepts that only if it is within this many metres of where the server sees the Wolf; otherwise it uses its own position.")]
     [SerializeField] private float maxOriginError = 3f;
+    [Tooltip("Extra reach (metres) the server allows for a Pig or squirrel that the Wolf's own screen says was hit: on the server they are a little ahead of what the Wolf sees (network delay). About a Pig's walking speed times 0.4 s.")]
+    [SerializeField] private float lagForgiveness = 2f;
 
     private WolfController wolf;
     private Health ownHealth;
@@ -153,7 +155,8 @@ public class WolfAttack : NetworkBehaviour
             Vector3 eye = wolf.EyePosition, direction = wolf.LookDirection;
             ComputeSlash(eye, direction, out Vector3 center, out Quaternion rotation, out bool onSurface);
             ShowSlash(center, rotation, onSurface);            // shown at once on this screen; the server only tells the OTHER players
-            AttackRpc(eye, direction);
+            ClientDetect(eye, center, rotation, out ulong[] claimedPigs, out ulong claimedSquirrel);   // what THIS screen says the claws touch
+            AttackRpc(eye, direction, claimedPigs, claimedSquirrel);
         }
     }
 
@@ -174,7 +177,7 @@ public class WolfAttack : NetworkBehaviour
     // ------------------------------------------------------------------ server
 
     [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
-    private void AttackRpc(Vector3 eye, Vector3 direction)
+    private void AttackRpc(Vector3 eye, Vector3 direction, ulong[] claimedPigs, ulong claimedSquirrel)
     {
         // Authority: a client can only ask. Anyone who is not the active Wolf, or who is still on cooldown, is ignored.
         if (!wolf.enabled) return;
@@ -214,12 +217,12 @@ public class WolfAttack : NetworkBehaviour
 
         // One place decides whether a player can be hit and applies the damage, so the claw boxes and the close zone share
         // the same rules and the same "already hit" set.
-        bool TryDamagePlayer(Health target, Collider col)
+        bool TryDamagePlayer(Health target, Collider col, bool claimed = false)
         {
             if (target == null || target == ownHealth || alreadyHit.Contains(target)) return false;
             if (!target.IsAlive) return false;                                  // a dead Pig is not a target: no damage, no hit marker
             if (target.TryGetComponent(out PlayerCharacter targetCharacter) && !targetCharacter.HasChosen) return false;   // not in the game yet
-            if (!Reachable(col, origin, target.gameObject)) return false;       // too far, or behind a tree / wall
+            if (claimed ? !ClaimPlausible(target.gameObject, origin) : !Reachable(col, origin, target.gameObject)) return false;   // too far, or behind a tree / wall
             alreadyHit.Add(target);
             int dealt = target.TakeDamage(PerkedDamage(), DeathCause.Wolf);
             if (dealt > 0 && target.IsAlive && target.TryGetComponent(out FirstPersonController hidingPig) && hidingPig.IsHiding)   // a Pig hit in a bush is thrown out of it, away from the blow
@@ -266,6 +269,15 @@ public class WolfAttack : NetworkBehaviour
             if (TryDamagePlayer(target, col)) hitSomething = true;
         }
 
+        // WHAT THE WOLF'S SCREEN SAW: a Pig that runs is shown to the Wolf a little in the past (network delay + smoothing), so by the time
+        // the attack reaches the server the Pig has moved on and the claws "miss" something the player clearly hit. The owner's screen
+        // therefore says which Pigs it touched, and the server accepts that when it is plausible (alive, in the game, close enough
+        // to the Wolf, allowing for lagForgiveness). The server's own test above still counts too. A claim does not check for walls.
+        if (claimedPigs != null && NetworkManager != null)
+            for (int i = 0; i < Mathf.Min(claimedPigs.Length, 3); i++)
+                if (NetworkManager.SpawnManager.SpawnedObjects.TryGetValue(claimedPigs[i], out var claimedObject)
+                    && claimedObject.TryGetComponent(out Health claimedHealth) && TryDamagePlayer(claimedHealth, null, true)) hitSomething = true;
+
         // SQUIRRELS: caught only by a slash (never just by walking into them): any squirrel inside one of the three claw boxes
         var squirrelManager = FindAnyObjectByType<SquirrelManager>();
         if (squirrelManager != null)
@@ -288,6 +300,10 @@ public class WolfAttack : NetworkBehaviour
                     }
                 }
             }
+            if (nearestSquirrel == null && claimedSquirrel != 0 && NetworkManager.SpawnManager.SpawnedObjects.TryGetValue(claimedSquirrel, out var claimedSquirrelObject)
+                && claimedSquirrelObject.TryGetComponent(out Squirrel claimedSq) && claimedSq.IsSpawned && !claimedSq.Caught
+                && Vector3.Distance(claimedSq.transform.position + Vector3.up * 0.2f, origin) <= maxAttackRange + lagForgiveness)
+                nearestSquirrel = claimedSq;   // the Wolf's screen says this squirrel was in the claws
             if (nearestSquirrel != null) { squirrelManager.ServerEaten(nearestSquirrel); wolf.ServerCancelTurbo(); hitSomething = true; }   // a squirrel is a hit too: the hit marker and the shake   // a squirrel caught in the turbo sprint stops it
         }
 
@@ -300,6 +316,67 @@ public class WolfAttack : NetworkBehaviour
 
         ShowSlashRpc(center, rotation, onSurface);   // every player EXCEPT the owner (who already saw it instantly)
         if (hitSomething) HitConfirmRpc(hitPlayer);         // only the Wolf's owner sees the hit feedback
+    }
+
+    /// <summary>Server: is a Pig that the Wolf's screen says was hit close enough? Its body (at the server's position) must be within the normal reach plus lagForgiveness.</summary>
+    private bool ClaimPlausible(GameObject target, Vector3 origin)
+    {
+        var col = target.GetComponentInChildren<Collider>();
+        Vector3 point = col != null ? col.ClosestPoint(origin) : target.transform.position;
+        return Vector3.Distance(point, origin) <= maxAttackRange + lagForgiveness;
+    }
+
+    /// <summary>
+    /// Owner: which Pigs and which squirrel do the claws touch on THIS screen (what the player sees)? Same boxes, close zone and
+    /// line-of-sight rules as the server's own test, but nothing is damaged here: the result is only sent as a claim.
+    /// </summary>
+    private void ClientDetect(Vector3 origin, Vector3 center, Quaternion rotation, out ulong[] pigIds, out ulong squirrelId)
+    {
+        var pigs = new List<ulong>(3);
+        squirrelId = 0;
+        Physics.SyncTransforms();
+        void Consider(Health target, Collider col)
+        {
+            if (target == null || target == ownHealth || !target.IsAlive || !target.IsSpawned || pigs.Contains(target.NetworkObjectId)) return;
+            if (target.TryGetComponent(out PlayerCharacter pc) && !pc.HasChosen) return;
+            if (!Reachable(col, origin, target.gameObject)) return;
+            pigs.Add(target.NetworkObjectId);
+        }
+        for (int i = 0; i < 3; i++)
+        {
+            GetPiece(i, center, rotation, out Vector3 piecePos, out Quaternion pieceRot);
+            foreach (var col in Physics.OverlapBox(piecePos, HitboxSize * 0.5f, pieceRot, ~0, QueryTriggerInteraction.Ignore))
+                if (col.GetComponentInParent<BuildingPiece>() == null) Consider(col.GetComponentInParent<Health>(), col);
+        }
+        Vector3 body = transform.position + controller.center;
+        foreach (var col in Physics.OverlapSphere(body, proximityRadius + controller.radius + 1f, ~0, QueryTriggerInteraction.Ignore))
+        {
+            var target = col.GetComponentInParent<Health>();
+            if (target == null || target == ownHealth) continue;
+            Vector3 nearest = col.ClosestPoint(body);
+            if (Vector3.Distance(nearest, body) > proximityRadius) continue;
+            if (Vector3.Angle(rotation * Vector3.forward, nearest - origin) > proximityHalfAngle) continue;
+            Consider(target, col);
+        }
+        float bestDistance = float.MaxValue;
+        foreach (var squirrel in FindObjectsByType<Squirrel>())
+        {
+            if (squirrel == null || !squirrel.IsSpawned || squirrel.Caught) continue;
+            Vector3 sp = squirrel.transform.position + Vector3.up * 0.2f;
+            if (Vector3.Distance(sp, origin) > maxAttackRange) continue;
+            for (int i = 0; i < 3; i++)
+            {
+                GetPiece(i, center, rotation, out Vector3 pp, out Quaternion pr);
+                Vector3 local = Quaternion.Inverse(pr) * (sp - pp); Vector3 half = HitboxSize * 0.5f + Vector3.one * 0.25f;
+                if (Mathf.Abs(local.x) <= half.x && Mathf.Abs(local.y) <= half.y && Mathf.Abs(local.z) <= half.z)
+                {
+                    float dist = Vector3.Distance(sp, center);
+                    if (dist < bestDistance) { bestDistance = dist; squirrelId = squirrel.NetworkObjectId; }
+                    break;
+                }
+            }
+        }
+        pigIds = pigs.ToArray();
     }
 
     private static bool IsFinite(Vector3 v) => !(float.IsNaN(v.x) || float.IsNaN(v.y) || float.IsNaN(v.z) || float.IsInfinity(v.x) || float.IsInfinity(v.y) || float.IsInfinity(v.z));

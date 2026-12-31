@@ -87,8 +87,8 @@ public class OptionsMenu : MonoBehaviour
         float y = 0f;
         foreach (var sec in sections)
         {
-            label.normal.textColor = new Color(1f, 0.85f, 0.4f); GUI.Label(new Rect(0f, y, r.width, headH), sec.title, label); y += headH;
-            label.normal.textColor = Color.white;
+            label.normal.textColor = new Color(1f, 0.85f, 0.4f); label.hover.textColor = label.active.textColor = label.normal.textColor; GUI.Label(new Rect(0f, y, r.width, headH), sec.title, label); y += headH;
+            label.normal.textColor = Color.white; label.hover.textColor = label.active.textColor = label.normal.textColor;
             foreach (var e in sec.entries)
             {
                 GUI.Label(new Rect(8f * scale, y, keyW, lineH), e.keys, label);

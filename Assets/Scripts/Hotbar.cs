@@ -142,7 +142,7 @@ public class Hotbar : MonoBehaviour
         bool locked = Cursor.lockState == CursorLockMode.Locked && !menuOpen;
         var mouse = Mouse.current;
         pigController.ZoomHeld = StonesSelected && locked && mouse != null && mouse.rightButton.isPressed;
-        if (!StonesSelected || !locked || mouse == null || pigController.IsHiding) { throwCharging = false; pigController.ThrowCharging = false; return; }
+        if (!StonesSelected || !locked || mouse == null || pigController.IsHiding) { throwCharging = false; pigController.ThrowCharging = false; HideThrowPreview(); return; }
         if (inventory == null) inventory = GetComponent<Inventory>();
         if (viewCamera == null) viewCamera = GetComponentInChildren<Camera>(true);
         if (viewCamera == null || inventory == null) return;
@@ -159,8 +159,17 @@ public class Hotbar : MonoBehaviour
         else
         {
             throwChargeTime = Mathf.Min(pigController.ThrowChargeSeconds, throwChargeTime + Time.deltaTime);
+            if (mouse.leftButton.isPressed)
+            {
+                // the path this throw will fly, redrawn every frame as the charge (the speed) grows
+                var pt = viewCamera.transform;
+                float previewSpeed = pigController.ThrowSpeedFor(throwChargeTime / Mathf.Max(0.05f, pigController.ThrowChargeSeconds));
+                Vector3 previewOrigin = pt.position + pt.forward * 0.6f - pt.up * 0.12f;
+                ShowThrowPreview(previewOrigin, AimDirection(previewOrigin, pt, previewSpeed, pigController.StoneGravity) * previewSpeed, pigController.StoneGravity);
+            }
             if (!mouse.leftButton.isPressed)
             {
+                HideThrowPreview();
                 throwCharging = false;
                 nextThrowAt = Time.time + pigController.ThrowCooldown;
                 var t = viewCamera.transform;
@@ -177,9 +186,9 @@ public class Hotbar : MonoBehaviour
     /// nothing) is the target, and the launch angle is solved for the speed of this throw (the low arc). A target too far for the speed
     /// is thrown straight along the crosshair and falls short.
     /// </summary>
-    private static Vector3 AimDirection(Vector3 origin, Transform cam, float speed, float gravity)
+    private Vector3 AimDirection(Vector3 origin, Transform cam, float speed, float gravity)
     {
-        bool wall = Physics.Raycast(cam.position, cam.forward, out var hit, 60f, ~0, QueryTriggerInteraction.Ignore);
+        bool wall = SolidRay(cam.position, cam.forward, 60f, out var hit);
         Vector3 target = wall ? hit.point : default;
         var trees = FindAnyObjectByType<AppleTrees>();   // an apple under the crosshair is the target (it has no collider: the ray would pass through it)
         if (trees != null && trees.TryAimApple(new Ray(cam.position, cam.forward), wall ? hit.distance : 60f, out Vector3 applePoint, out float _)) { target = applePoint; wall = true; }
@@ -191,6 +200,69 @@ public class Hotbar : MonoBehaviour
         float angle = Mathf.Atan((v2 - Mathf.Sqrt(disc)) / (gravity * dx));
         angle = Mathf.Clamp(angle, -0.6f, 0.95f);   // never steeper than about 55 degrees up
         return ((flat / dx) * Mathf.Cos(angle) + Vector3.up * Mathf.Sin(angle)).normalized;
+    }
+
+    private ResourceField aimResources;
+
+    /// <summary>
+    /// The nearest solid thing along a line for the throw's aim. This Pig's own body and small pickups (twigs, pebbles, small hay) never count:
+    /// before, a pebble or the Pig's own parts under the crosshair became the "target", so the same crosshair gave different throws.
+    /// </summary>
+    private bool SolidRay(Vector3 from, Vector3 direction, float distance, out RaycastHit best)
+    {
+        best = default; bool found = false; float bestDistance = float.MaxValue;
+        if (aimResources == null) aimResources = FindAnyObjectByType<ResourceField>();
+        foreach (var h in Physics.RaycastAll(from, direction, distance, ~0, QueryTriggerInteraction.Ignore))
+        {
+            var c = h.collider;
+            if (c.transform.IsChildOf(transform)) continue;
+            if (aimResources != null && aimResources.IsSmallPickup(c)) continue;
+            if (h.distance < bestDistance) { bestDistance = h.distance; best = h; found = true; }
+        }
+        return found;
+    }
+
+    // ---- the throw preview: while the stone is charged, the path it WILL fly (dots) and where it lands (a ball) are drawn, with the same
+    // aim and the same speed the throw will use, so what you see is what you get.
+    private LineRenderer throwLine; private Transform throwMark; private Material throwMaterial;
+    private readonly Vector3[] throwPoints = new Vector3[101];
+
+    private void ShowThrowPreview(Vector3 origin, Vector3 velocity, float gravity)
+    {
+        if (throwMaterial == null) { var shader = Shader.Find("Universal Render Pipeline/Unlit"); if (shader == null) return; throwMaterial = new Material(shader) { color = new Color(1f, 0.85f, 0.3f, 1f) }; }
+        if (throwLine == null)
+        {
+            var go = new GameObject("ThrowPreviewLine");
+            throwLine = go.AddComponent<LineRenderer>();
+            throwLine.useWorldSpace = true; throwLine.widthMultiplier = 0.06f; throwLine.sharedMaterial = throwMaterial;
+            throwLine.startColor = throwLine.endColor = new Color(1f, 0.85f, 0.3f, 1f);
+            throwLine.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; throwLine.receiveShadows = false;
+            var ball = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            Destroy(ball.GetComponent<Collider>());
+            ball.name = "ThrowPreviewLanding"; ball.transform.localScale = Vector3.one * 0.4f;
+            ball.GetComponent<Renderer>().sharedMaterial = throwMaterial;
+            ball.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            throwMark = ball.transform;
+        }
+        const float dt = 0.04f;
+        Vector3 p = origin, v = velocity; int n = 0; throwPoints[n++] = p;
+        bool landed = false;
+        while (n < throwPoints.Length && !landed)
+        {
+            v.y -= gravity * dt; Vector3 next = p + v * dt;   // the same order as StoneProjectile (speed first, then the step)
+            Vector3 step = next - p; float len = step.magnitude;
+            if (len > 0.0001f && SolidRay(p, step / len, len, out var hit)) { next = hit.point; landed = true; }
+            throwPoints[n++] = next; p = next;
+        }
+        throwLine.positionCount = n; throwLine.SetPositions(throwPoints);
+        throwLine.enabled = true;
+        throwMark.gameObject.SetActive(landed); if (landed) throwMark.position = p;
+    }
+
+    private void HideThrowPreview()
+    {
+        if (throwLine != null) throwLine.enabled = false;
+        if (throwMark != null) throwMark.gameObject.SetActive(false);
     }
 
     /// <summary>The little note under a slot: cooldown, cost, or what is missing.</summary>
@@ -359,6 +431,9 @@ public class Hotbar : MonoBehaviour
 
     private void OnDestroy()
     {
+        if (throwLine != null) Destroy(throwLine.gameObject);
+        if (throwMark != null) Destroy(throwMark.gameObject);
+        if (throwMaterial != null) Destroy(throwMaterial);
         if (viewBuild != null) Destroy(viewBuild);
         if (viewSledge != null) Destroy(viewSledge);
         if (viewStone != null) Destroy(viewStone);

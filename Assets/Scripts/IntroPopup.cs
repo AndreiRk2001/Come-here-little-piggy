@@ -77,7 +77,7 @@ public class IntroPopup : MonoBehaviour
             title = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, richText = true };
             body = new GUIStyle(GUI.skin.label) { wordWrap = true, richText = true, alignment = TextAnchor.UpperLeft };
             button = new GUIStyle(GUI.skin.button) { fontStyle = FontStyle.Bold };
-            title.normal.textColor = body.normal.textColor = Color.white;
+            title.normal.textColor = body.normal.textColor = Color.white; title.hover.textColor = title.active.textColor = body.hover.textColor = body.active.textColor = Color.white;
             title.hover.textColor = body.hover.textColor = Color.white;   // no change of colour under the mouse
         }
         title.fontSize = Mathf.RoundToInt(30f * scale); body.fontSize = Mathf.RoundToInt(19f * scale); button.fontSize = Mathf.RoundToInt(22f * scale);

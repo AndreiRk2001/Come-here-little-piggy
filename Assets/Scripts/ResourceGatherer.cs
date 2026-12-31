@@ -191,9 +191,9 @@ public class ResourceGatherer : NetworkBehaviour
             float scale = Mathf.Clamp(Screen.height / 1080f, 0.6f, 2f);
             promptStyle.fontSize = Mathf.RoundToInt(20f * scale);
             var r = new Rect(cx - 200f, cy + 34f * scale, 400f, 30f * scale);
-            promptStyle.normal.textColor = new Color(0f, 0f, 0f, 0.8f);
+            promptStyle.normal.textColor = new Color(0f, 0f, 0f, 0.8f); promptStyle.hover.textColor = promptStyle.active.textColor = promptStyle.normal.textColor;
             GUI.Label(new Rect(r.x + 1.5f, r.y + 1.5f, r.width, r.height), PromptText, promptStyle);
-            promptStyle.normal.textColor = Color.white;
+            promptStyle.normal.textColor = Color.white; promptStyle.hover.textColor = promptStyle.active.textColor = promptStyle.normal.textColor;
             GUI.Label(r, PromptText, promptStyle);
         }
     }

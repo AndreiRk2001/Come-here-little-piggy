@@ -166,7 +166,7 @@ public class DeathSystem : NetworkBehaviour
         titleStyle.fontSize = Mathf.RoundToInt(54f * scale);
         titleStyle.normal.textColor = new Color(0f, 0f, 0f, 0.9f); titleStyle.hover.textColor = titleStyle.normal.textColor;
         var title = new Rect(0, Screen.height * 0.28f, Screen.width, 90f * scale);
-        string message = health.Cause == DeathCause.Hunger ? hungerDeathMessage : deathMessage;   // the cause is synced with the death
+        string message = health.Cause == DeathCause.Hunger ? hungerDeathMessage : health.Cause == DeathCause.Stones ? "You were stoned to death!" : deathMessage;   // the cause is synced with the death
         GUI.Label(new Rect(title.x + 3f, title.y + 3f, title.width, title.height), message, titleStyle);
         titleStyle.normal.textColor = new Color(1f, 0.25f, 0.2f); titleStyle.hover.textColor = titleStyle.normal.textColor;
         GUI.Label(title, message, titleStyle);

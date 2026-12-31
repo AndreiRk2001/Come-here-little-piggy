@@ -185,9 +185,9 @@ public class WolfAttackDebug : NetworkBehaviour
         if (infoStyle == null) infoStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, richText = false };
         infoStyle.fontSize = Mathf.RoundToInt(15f * Mathf.Clamp(Screen.height / 1080f, 1f, 2f));
         var r = new Rect(14f, 100f, 640f, 260f);
-        infoStyle.normal.textColor = new Color(0f, 0f, 0f, 0.85f);
+        infoStyle.normal.textColor = new Color(0f, 0f, 0f, 0.85f); infoStyle.hover.textColor = infoStyle.active.textColor = infoStyle.normal.textColor;
         GUI.Label(new Rect(r.x + 1.5f, r.y + 1.5f, r.width, r.height), text, infoStyle);
-        infoStyle.normal.textColor = new Color(0.6f, 1f, 1f);
+        infoStyle.normal.textColor = new Color(0.6f, 1f, 1f); infoStyle.hover.textColor = infoStyle.active.textColor = infoStyle.normal.textColor;
         GUI.Label(r, text, infoStyle);
     }
 }

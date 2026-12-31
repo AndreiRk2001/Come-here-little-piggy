@@ -73,13 +73,13 @@ public static class BuffsPanel
         float panelH = Mathf.Max(1, rows.Count) * rowH + pad;
         var panel = new Rect(right - panelW, button.y - 4f * scale - panelH, panelW, panelH);
         GUI.color = new Color(0f, 0f, 0f, 0.55f); GUI.DrawTexture(panel, Texture2D.whiteTexture); GUI.color = Color.white;
-        if (rows.Count == 0) { plain.normal.textColor = new Color(0.8f, 0.8f, 0.85f); GUI.Label(new Rect(panel.x + pad, panel.y, panelW - pad * 2f, rowH), "No active buffs", plain); return; }
+        if (rows.Count == 0) { plain.normal.textColor = new Color(0.8f, 0.8f, 0.85f); plain.hover.textColor = plain.active.textColor = plain.normal.textColor; GUI.Label(new Rect(panel.x + pad, panel.y, panelW - pad * 2f, rowH), "No active buffs", plain); return; }
         for (int i = 0; i < rows.Count; i++)
         {
             var r = rows[i]; float y = panel.y + i * rowH + pad * 0.5f;
-            bold.normal.textColor = r.colour; GUI.Label(new Rect(panel.x + pad, y, panelW * 0.62f, 22f * scale), r.title, bold);
-            if (r.time != null) { right_.normal.textColor = Color.white; GUI.Label(new Rect(panel.xMax - pad - panelW * 0.35f, y, panelW * 0.35f, 22f * scale), r.time, right_); }
-            plain.normal.textColor = new Color(0.9f, 0.9f, 0.92f); GUI.Label(new Rect(panel.x + pad, y + 21f * scale, panelW - pad * 2f, 20f * scale), r.text, plain);
+            bold.normal.textColor = r.colour; bold.hover.textColor = bold.active.textColor = bold.normal.textColor; GUI.Label(new Rect(panel.x + pad, y, panelW * 0.62f, 22f * scale), r.title, bold);
+            if (r.time != null) { right_.normal.textColor = Color.white; right_.hover.textColor = right_.active.textColor = right_.normal.textColor; GUI.Label(new Rect(panel.xMax - pad - panelW * 0.35f, y, panelW * 0.35f, 22f * scale), r.time, right_); }
+            plain.normal.textColor = new Color(0.9f, 0.9f, 0.92f); plain.hover.textColor = plain.active.textColor = plain.normal.textColor; GUI.Label(new Rect(panel.x + pad, y + 21f * scale, panelW - pad * 2f, 20f * scale), r.text, plain);
             if (r.fraction >= 0f)   // a temporary buff: a bar that runs down
             {
                 var back = new Rect(panel.x + pad, y + 43f * scale, panelW - pad * 2f, 4f * scale);

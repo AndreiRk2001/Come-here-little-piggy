@@ -237,7 +237,7 @@ public class NetworkMenu : MonoBehaviour
         bool matchOver = matchState != null && matchState.IsOver;     // the result screen has its own button
         var lobby = FindAnyObjectByType<DayNightCycle>();
         bool waitingLobby = lobby != null && lobby.IsSpawned && !lobby.MatchStarted;   // the lobby panel is up, not the pause menu
-        bool paused = chosen && !IntroPopup.IsOpen && Cursor.lockState != CursorLockMode.Locked && !buildMenuOpen && !dead && !matchOver && !waitingLobby;
+        bool paused = chosen && !IntroPopup.IsOpen && Cursor.lockState != CursorLockMode.Locked && !buildMenuOpen && !SkillTreeUI.IsOpen && !dead && !matchOver && !waitingLobby;
         var optionsMenu = GetComponent<OptionsMenu>();
         bool optionsOpen = optionsMenu != null && optionsMenu.Visible;   // the Options panel draws itself instead of the pause box
 

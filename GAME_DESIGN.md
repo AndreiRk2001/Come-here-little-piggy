@@ -1,6 +1,6 @@
 # Come Here Little Piggy: game design
 
-Status: prototype. Last updated 2026-12-28. Marks: **[done]** in the game, **[decided]** decided but not built, **[open]** to discuss.
+Status: prototype. Last updated 2026-12-31. Marks: **[done]** in the game, **[decided]** decided but not built, **[open]** to discuss.
 
 ## 1. Premise
 Asymmetric multiplayer survival / PvP for 4 players: one **Wolf** and three **Pigs** (Nif-Nif, Nuf-Nuf, Naf-Naf).
@@ -50,6 +50,7 @@ Feelings to aim for
 - Repair: half of the build cost, 5 s cooldown between repairs. [done, confirmed; not yet verified in a game]
 - **[open] PROVISIONAL / OPEN about golden apples and upgrades:** how a Pig tells a golden apple from a red one that is still ripening (the playtest showed players knocking it down unripe, and nobody found one on the ground); how often they appear (0.6 a day was only a proposal); whether it should also feed; a simple skill tree with 5 points per night survived, instead of or next to the apples; balance (the Wolf gets 3 upgrades a day, the Pigs almost none).
 - Pig upgrades (unlock traps, speed, faster or cheaper building). [decided, not built]
+- **Pig skill tree [decided in chat on 2026-12-31, mostly not built; every number PROVISIONAL / OPEN]:** three masteries (Hay: mobility/stealth, Wood: construction/traps, Stone: combat/defense), each with two columns of four slots joined by lines (a slot needs the one above), a "+" on every slot as in World of Warcraft, passive bonuses included, the first slot of each mastery being that resource's gathering speed. About 9 points per normal match (3 nights x 3 points, **OPEN**); a skill costs 1 at first, active skills about 3, tiers open after N points in a column (to be tested), so a Pig cannot take half the tree. Ideas still open: a backpack (carry limit) as a Hay/other skill, more HP and regen in Stone. **Hay teleport (decided design, not built):** only between your own hay piles, F opens a targeting mode (screen darkens like Deadlock's Slowing Hex, only usable piles stay bright with the key shown, range circle about 20 m), crosshair + F selects, 0.75 s wind-up with sound at the origin only, any damage interrupts it (no cooldown if cancelled), reduced movement during the wind-up, cooldown and a teleport are not one-way; piles: max about 6, build cooldown, not inside houses, a bit more HP, the Wolf sees them but not who owns them. **[done, placeholder]** the Y screen (`SkillTreeUI`): three panels of 2x4 slots with lines, greyed "+", hover text; no points, no effects.
 
 ## 5. Wolf
 - **Slash** (slot 1): 25 damage (a Pig dies in 4 hits); after a hit on a Pig the Wolf is slowed to half for 1.5 s. [done]
