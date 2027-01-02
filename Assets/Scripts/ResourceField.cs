@@ -88,8 +88,8 @@ public class ResourceField : NetworkBehaviour
     private Mesh quadMesh;
 
     [Header("Pickaxe (from the cave)")]
-    [Tooltip("Gathering SPEED multiplier of a Pig with the cave pickaxe, for stone (1.4 = +40% speed). The time is divided by it. All gathering bonuses work the same way and multiply each other.")]
-    [SerializeField, Range(1f, 3f)] private float pickaxeStoneSpeed = 1.4f;
+    [Tooltip("Gathering SPEED multiplier of a Pig with the cave pickaxe, for stone (1.2 = +20% speed). The time is divided by it. All gathering bonuses work the same way and multiply each other.")]
+    [SerializeField, Range(1f, 3f)] private float pickaxeStoneSpeed = 1.2f;
     [Header("How much of each resource lies in the forest (the rest is on the plain)")]
     [SerializeField, Range(0f, 1f)] private float hayInForest = 0.15f;
     [SerializeField, Range(0f, 1f)] private float woodInForest = 0.55f;
@@ -99,8 +99,8 @@ public class ResourceField : NetworkBehaviour
 
     [Header("Gathering")]
     [SerializeField] private float interactDistance = 3f;
-    [SerializeField] private float smallGatherSeconds = 1f;
-    [SerializeField] private float largeGatherSeconds = 7f;
+    [SerializeField] private float smallGatherSeconds = 0.5f;
+    [SerializeField] private float largeGatherSeconds = 3.5f;
     [Tooltip("Gather time multipliers by material (wood is the base values above). Hay is quickest, stone slowest: 1 : 1.5 : 2.5 of the hay time.")]
     [SerializeField] private float hayTimeFactor = 0.6f;
     [SerializeField] private float stoneTimeFactor = 1.5f;
@@ -178,6 +178,7 @@ public class ResourceField : NetworkBehaviour
     public bool Ready { get; private set; }
     public int NodeCount => nodes.Count;
     public float InteractDistance => interactDistance;
+    public float PickaxeStoneSpeed => pickaxeStoneSpeed;
     public ResourceType TypeOf(int id) => nodes[id].type;
     public Vector3 PositionOf(int id) => nodes[id].position;
     public int Charges(int id) => id >= 0 && id < charges.Count ? charges[id] : 0;
@@ -200,6 +201,7 @@ public class ResourceField : NetworkBehaviour
         {
             if (stone && pig.HasPickaxe) speed *= pickaxeStoneSpeed;
             if (pig.HasPerk(FirstPersonController.PerkGather)) speed *= augmentGatherSpeed;
+            speed *= pig.SkillGatherFactor(stone ? FirstPersonController.SkillStone : type == ResourceType.Twig || type == ResourceType.Log ? FirstPersonController.SkillWood : FirstPersonController.SkillHay);
         }
         if (who != null && who.TryGetComponent(out AppleBuff buff) && buff.IsActive && (type == ResourceType.Twig || type == ResourceType.Log)) speed *= appleWoodSpeed;
         return GatherSeconds(id) / speed;

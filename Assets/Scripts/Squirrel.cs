@@ -2,7 +2,7 @@ using Unity.Netcode;
 using UnityEngine;
 
 /// <summary>
-/// A squirrel (a placeholder cube) running around the forest. The SERVER moves it (its NetworkTransform shows it to
+/// A squirrel (its look is SquirrelLook) running around the forest. The SERVER moves it (its NetworkTransform shows it to
 /// everybody): it wanders between random forest points and runs away from the Wolf when the Wolf comes close. If the Wolf
 /// SLASHES it (WolfAttack decides that, on the server), the squirrel is eaten and SquirrelManager gives the Wolf its buff.
 /// </summary>
@@ -13,6 +13,8 @@ public class Squirrel : NetworkBehaviour
     [SerializeField] private float fleeSpeed = 5.2f;
     [SerializeField] private float fleeRadius = 12f;
     [SerializeField] private float wanderRadius = 14f;
+
+    private void Awake() { if (GetComponent<SquirrelLook>() == null) gameObject.AddComponent<SquirrelLook>(); }
 
     private bool caught;
     /// <summary>True from the moment a slash hit this squirrel until it is removed (a little later).</summary>
@@ -92,19 +94,27 @@ public class Squirrel : NetworkBehaviour
             dir = Flat(target - pos).normalized; speed = wanderSpeed;
         }
 
-        var next = pos + dir * speed * dt;
-        if (!Free(next) || (zone != null && !zone.Contains(next, 0f, zone.WolfInset + 0.6f)))
+        // Only steps to where the Wolf can follow: inside the zone and not into a nook too narrow for it. If the way is blocked, turn aside little by little.
+        Vector3 next = pos; bool found = false;
+        if (zone != null && !InZone(pos)) { dir = Flat(zone.Clamp(pos * 0.97f, zone.WolfInset + 1.5f) - pos).normalized; next = pos + dir * fleeSpeed * dt; found = true; }   // it got out somehow: straight back in
+        bool tight = !Free(pos, WolfWidth);
+        for (int i = 0; i < TryAngles.Length && !found; i++)
         {
-            PickTarget(pos);
-            // try the two sideways directions when fleeing into a tree
-            var side = Quaternion.Euler(0f, 90f, 0f) * dir;
-            next = pos + side * speed * dt;
-            if (!Free(next) || (zone != null && !zone.Contains(next, 0f, zone.WolfInset + 0.6f))) next = pos - side * speed * dt;
-            if (!Free(next)) return;
+            var way = Quaternion.Euler(0f, TryAngles[i], 0f) * dir; var step = pos + way * speed * dt;
+            if (!InZone(step) || !Free(step, tight ? 0.3f : WolfWidth)) continue;
+            next = step; dir = way; found = true;
+            if (i > 0) retargetAt = Mathf.Min(retargetAt, Time.time + 0.4f);   // the old target is behind something
         }
+        if (!found) { PickTarget(pos); return; }
         if (TryGround(next, out float y)) next.y = y + 0.2f;
         transform.SetPositionAndRotation(next, Quaternion.LookRotation(dir == Vector3.zero ? transform.forward : dir));
     }
+
+    private static readonly float[] TryAngles = { 0f, 40f, -40f, 80f, -80f, 120f, -120f, 180f };
+    private const float WolfWidth = 0.55f;   // the Wolf's body is this wide around its middle: the squirrel keeps to gaps the Wolf fits through
+
+    /// <summary>Where a squirrel may be: in the forest, off the fog band and a good step inside the outer edge of the map.</summary>
+    private bool InZone(Vector3 p) => zone == null || (zone.Contains(p, 0f, zone.WolfInset + 0.6f) && Mathf.Abs(p.x - zone.Center.x) <= zone.OuterHalfExtent - 1f && Mathf.Abs(p.z - zone.Center.y) <= zone.OuterHalfExtent - 1f);
 
     private static Vector3 Flat(Vector3 v) { v.y = 0f; return v; }
 
@@ -115,9 +125,9 @@ public class Squirrel : NetworkBehaviour
         target = zone != null ? zone.Clamp(candidate, zone.WolfInset + 0.6f) : candidate;   // a squirrel never goes into or through the fog: the Wolf could not follow
     }
 
-    private static bool Free(Vector3 p)
+    private static bool Free(Vector3 p, float radius)
     {
-        foreach (var c in Physics.OverlapSphere(p + Vector3.up * 0.45f, 0.3f, ~0, QueryTriggerInteraction.Ignore))
+        foreach (var c in Physics.OverlapSphere(p + Vector3.up * (radius + 0.15f), radius, ~0, QueryTriggerInteraction.Ignore))
             if (c.gameObject.name != "Ground" && c.GetComponentInParent<Squirrel>() == null && c.GetComponentInParent<PlayerCharacter>() == null) return false;
         return true;
     }

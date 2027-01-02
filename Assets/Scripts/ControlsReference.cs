@@ -54,9 +54,10 @@ public static class ControlsReference
         if (wolf)
         {
             var combat = new Section("WOLF");
-            combat.entries.Add(new Entry("1 / 2 / mouse wheel", "Choose the slot: 1 = SLASH, 2 = BLOW (not made yet)"));
+            combat.entries.Add(new Entry("1 / 2 / mouse wheel", "Choose the slot: 1 = SLASH, 2 = BLOW"));
             combat.entries.Add(new Entry("Left mouse", "Claw attack, where you look (with SLASH selected)"));
             combat.entries.Add(new Entry("F3", "Show / hide the claw hitboxes (testing)"));
+            combat.entries.Add(new Entry("E", "A Pig on the ground: hold to take it on your back, press to put it down; in your den hold to eat it"));
             sections.Add(combat);
         }
         else
@@ -65,9 +66,17 @@ public static class ControlsReference
             interact.entries.Add(new Entry("E (hold)", "Gather a resource / eat a fallen apple or a healing flower"));
             if (player.TryGetComponent(out PlayerInteractor interactor))
             {
-                interact.entries.Add(new Entry("1 / 2 / 3 / mouse wheel", "Choose the slot: 1 = BUILD, 2 = DEMOLISH, 3 = STONES (not made yet)"));
+                interact.entries.Add(new Entry("1 / 2 / 3 / mouse wheel", "Choose the slot: 1 = BUILD, 2 = DEMOLISH, 3 = STONES"));
                 interact.entries.Add(new Entry("R (hold)", "Repair your damaged piece (half its cost), no tool needed"));
                 interact.entries.Add(new Entry("Left mouse (hold, slot 2)", "Demolish your own piece or scenery, no refund"));
+            }
+            interact.entries.Add(new Entry("E (hold)", "Lift a friend that the Wolf knocked down"));
+            interact.entries.Add(new Entry("E", "Well: fill a bucket (hold). Cauldron: pour the water in, take the boiling water out"));
+            interact.entries.Add(new Entry("Left mouse (bucket)", "Throw the boiling water on the Wolf (close!)"));
+            if (player.TryGetComponent(out FirstPersonController pig))   // only the skills this Pig has
+            {
+                if (pig.SkillLevel(FirstPersonController.SkillTeleport) > 0) interact.entries.Add(new Entry("F", "Hay teleport (inside a hay pile): aim at another one of yours, F again to go, right mouse to cancel"));
+                if (pig.SkillLevel(FirstPersonController.SkillShield) > 0) interact.entries.Add(new Entry("Right mouse (hold)", "Stone shield (empty hand); raised just before a slash it stuns the Wolf"));
             }
             sections.Add(interact);
 

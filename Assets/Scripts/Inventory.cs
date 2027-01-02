@@ -25,6 +25,11 @@ public class Inventory : NetworkBehaviour
     // Per player. Server writes (only through SetCreativeRpc, which checks allowCreativeMode), everyone reads.
     private readonly NetworkVariable<bool> creative = new NetworkVariable<bool>(false);
 
+    // DEV MODE (the developer's own test tools, key = or +): a hidden switch, NOT in the controls list. Same rules as Creative: the owner asks, the server stores it.
+    private readonly NetworkVariable<bool> dev = new NetworkVariable<bool>(false);
+    public bool Dev => dev.Value;
+    private bool wasDevKey;
+
     /// <summary>The REAL amounts. They are never touched by Creative Mode.</summary>
     public int Wood => wood.Value;
     public int Stone => stone.Value;
@@ -79,6 +84,11 @@ public class Inventory : NetworkBehaviour
         bool pressed = held && !wasCreativeKey;   // one toggle per physical key press, never while held
         wasCreativeKey = held;
         if (pressed) SetCreativeRpc(!creative.Value);
+
+        bool devHeld = keyboard != null && (keyboard[Key.Equals].isPressed || keyboard[Key.NumpadPlus].isPressed);
+        bool devPressed = devHeld && !wasDevKey;
+        wasDevKey = devHeld;
+        if (devPressed) SetDevRpc(!dev.Value);
     }
 
     /// <summary>The server decides: only the owner may ask, and only if Creative Mode is allowed at all.</summary>
@@ -87,6 +97,13 @@ public class Inventory : NetworkBehaviour
     {
         if (!allowCreativeMode) return;
         creative.Value = on;
+    }
+
+    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+    private void SetDevRpc(bool on)
+    {
+        if (!allowCreativeMode) return;
+        dev.Value = on;
     }
 
     /// <summary>Server only.</summary>
@@ -134,7 +151,7 @@ public class Inventory : NetworkBehaviour
         if (!IsSpawned || !IsOwner) return;
         if (character != null && !character.HasChosen) return;
 
-        float scale = Mathf.Clamp(Screen.height / 1080f, 0.6f, 2f);
+        float scale = UiScale.Value;
         if (style == null) style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.UpperRight, fontStyle = FontStyle.Bold };
         style.fontSize = Mathf.RoundToInt(22f * scale);
 

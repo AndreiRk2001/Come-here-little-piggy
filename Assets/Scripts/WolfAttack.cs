@@ -72,7 +72,7 @@ public class WolfAttack : NetworkBehaviour
     [SerializeField] private float blowChargeSeconds = 1.4f;
     [Tooltip("Shorter than this and nothing happens.")]
     [SerializeField] private float blowMinChargeSeconds = 0.35f;
-    [SerializeField] private float blowCooldown = 6f;
+    [SerializeField] private float blowCooldown = 3f;
     [Tooltip("How far a full breath reaches, metres (a short one reaches about half).")]
     [SerializeField] private float blowLengthMetres14 = 11.5f;   // slant length; the far circle stays 10.25 m ahead on the axis
     [Tooltip("Half of the opening angle of the cone: wider = a bigger area is covered (the length stays the same).")]
@@ -99,6 +99,13 @@ public class WolfAttack : NetworkBehaviour
     [Tooltip("Extra reach (metres) the server allows for a Pig or squirrel that the Wolf's own screen says was hit: on the server they are a little ahead of what the Wolf sees (network delay). About a Pig's walking speed times 0.4 s.")]
     [SerializeField] private float lagForgiveness = 2f;
 
+    [Tooltip("A slash may reach the server this much earlier than its cooldown allows (seconds).")]
+    [SerializeField] private float attackJitterTolerance = 0.3f;
+    [Tooltip("A squirrel that the crosshair points at is caught up to this far from the eye (metres). The eye is almost 3 m up, so this is about 2.5 m along the ground. PROVISIONAL.")]
+    [SerializeField] private float squirrelAimReach = 3.8f;
+    [Tooltip("How close to the crosshair line the middle of the squirrel has to be (metres).")]
+    [SerializeField] private float squirrelAimRadius = 0.4f;
+
     private WolfController wolf;
     private Health ownHealth;
     private PlayerCharacter character;
@@ -107,7 +114,7 @@ public class WolfAttack : NetworkBehaviour
     private ResourceField resourceField;
 
     private float nextLocalAttackTime;      // owner-side cooldown
-    private float lastServerAttackTime = -999f; // server-side cooldown for this Wolf
+    private float serverNextAttack; // server-side cooldown for this Wolf: when the next slash is due
 
     private void Awake()
     {
@@ -124,6 +131,8 @@ public class WolfAttack : NetworkBehaviour
     }
 
     private Hotbar hotbar;
+    private IslandSystem islands;
+    private IslandSystem Islands { get { if (islands == null) islands = FindAnyObjectByType<IslandSystem>(); return islands; } }
 
     private void Update()
     {
@@ -132,32 +141,40 @@ public class WolfAttack : NetworkBehaviour
         if (!IsSpawned || !IsOwner || !wolf.enabled) return;
         if (character != null && !character.HasChosen) return;
         UpdateBlowProbe(); UpdateRangeRings();   // F5 and F4 test views work whether or not the cursor is locked
+        if (DevAutoSlash && !wolf.IsStunned && !wolf.IsCarrying && Time.time >= nextLocalAttackTime) Slash();   // also with the mouse free or the window in the background
         if (Cursor.lockState != CursorLockMode.Locked) return;
 
         var mouse = Mouse.current;
         if (mouse == null) return;
         if (hotbar == null) hotbar = GetComponent<Hotbar>();
         var offers = FindAnyObjectByType<SquirrelManager>();
+        CheckBlowCancel();
         if (offers != null && offers.LocalOfferOpen) { blowCharging = false; return; }   // choosing a perk card
-        if (wolf.IsStunned) { blowCharging = false; return; }   // stunned: no attack
+        if (wolf.IsStunned || wolf.IsCarrying) { blowCharging = false; return; }   // stunned: no attack
         if (hotbar != null && hotbar.BlowSelected) { HandleBlowInput(mouse); return; }
         blowCharging = false;
         if (hotbar != null && !hotbar.SlashSelected) return;   // the claws only work with the SLASH slot selected
 
         // wasPressedThisFrame: holding the button does not repeat the attack.
-        if (mouse.leftButton.wasPressedThisFrame && Time.time >= nextLocalAttackTime)
-        {
-            nextLocalAttackTime = Time.time + cooldown;
-            wolf.PunchFov(swingFovKick, swingFovSeconds);      // a quick camera "kick" into the swing; the Wolf itself is never pushed or slowed
+        if (mouse.leftButton.wasPressedThisFrame && Time.time >= nextLocalAttackTime) Slash();
+    }
 
-            // The attack is aimed EXACTLY where this screen's cursor is: this player's own eye and look direction at the moment
-            // of the click. The server only checks that they are plausible. So moving (even sprinting backwards) changes nothing.
-            Vector3 eye = wolf.EyePosition, direction = wolf.LookDirection;
-            ComputeSlash(eye, direction, out Vector3 center, out Quaternion rotation, out bool onSurface);
-            ShowSlash(center, rotation, onSurface);            // shown at once on this screen; the server only tells the OTHER players
-            ClientDetect(eye, center, rotation, out ulong[] claimedPigs, out ulong claimedSquirrel);   // what THIS screen says the claws touch
-            AttackRpc(eye, direction, claimedPigs, claimedSquirrel);
-        }
+    /// <summary>DEV MODE test tool: the Wolf slashes by itself, as often as its cooldown allows (where it looks at that moment).</summary>
+    public bool DevAutoSlash { get; set; }
+
+    private void Slash()
+    {
+        nextLocalAttackTime = Time.time + cooldown;
+        wolf.PunchFov(swingFovKick, swingFovSeconds);      // a quick camera "kick" into the swing; the Wolf itself is never pushed or slowed
+
+        // The attack is aimed EXACTLY where this screen's cursor is: this player's own eye and look direction at the moment
+        // of the click. The server only checks that they are plausible. So moving (even sprinting backwards) changes nothing.
+        Vector3 eye = wolf.EyePosition, direction = wolf.LookDirection;
+        ComputeSlash(eye, direction, out Vector3 center, out Quaternion rotation, out bool onSurface);
+        ShowSlash(center, rotation, onSurface);            // shown at once on this screen; the server only tells the OTHER players
+        ClientDetect(eye, center, rotation, out ulong[] claimedPigs, out ulong claimedSquirrel);   // what THIS screen says the claws touch
+        if (claimedPigs.Length > 0 || claimedSquirrel != 0 || (Islands != null && Islands.SlashTarget(eye, direction, maxAttackRange) > -2)) { predictedHitAt = Time.time; ShowHitFeedback(); }   // feedback at once, without waiting for the server (the claim is sent below)
+        AttackRpc(eye, direction, claimedPigs, claimedSquirrel);
     }
 
     // ------------------------------------------------------------------ owner: hit feedback
@@ -167,11 +184,23 @@ public class WolfAttack : NetworkBehaviour
     /// <summary>0..1: 1 right after a hit, falling to 0. The crosshair uses it to swell and turn blood red.</summary>
     public float HitPulse => Time.time < hitMarkUntil ? Mathf.Clamp01((hitMarkUntil - Time.time) / Mathf.Max(0.01f, hitMarkSeconds)) : 0f;
 
+    /// <summary>1 right after a slash, falling to 0 when the next one is allowed (the crosshair shows it as a thin bar).</summary>
+    public float SlashCooldown01 => cooldown > 0.01f ? Mathf.Clamp01((nextLocalAttackTime - Time.time) / cooldown) : 0f;
+    private float predictedHitAt = -99f;
+
     [Rpc(SendTo.Owner)]
     private void HitConfirmRpc(bool slow)
     {
+        // the marker, the hit-stop and the shake were already shown the moment of the click if this screen saw the claws touch something (PredictHit): only the slow waits for the server
+        if (Time.time - predictedHitAt > 0.8f) ShowHitFeedback();
+        if (wolf != null && slow) wolf.SlowDown();   // a landed hit on a Pig slows the Wolf for a moment, so the Pig can run
+    }
+
+    /// <summary>The hit marker (the crosshair swells and turns red), a tiny hit-stop and the camera shake, at once.</summary>
+    private void ShowHitFeedback()
+    {
         hitMarkUntil = Time.time + hitMarkSeconds;
-        if (wolf != null) { wolf.FreezeLook(hitStopSeconds); wolf.Shake(hitShakeMagnitude, hitShakeSeconds); if (slow) wolf.SlowDown(); }   // a landed hit on a Pig slows the Wolf for a moment, so the Pig can run
+        if (wolf != null) { wolf.FreezeLook(hitStopSeconds); wolf.Shake(hitShakeMagnitude, hitShakeSeconds); }
     }
 
     // ------------------------------------------------------------------ server
@@ -180,10 +209,11 @@ public class WolfAttack : NetworkBehaviour
     private void AttackRpc(Vector3 eye, Vector3 direction, ulong[] claimedPigs, ulong claimedSquirrel)
     {
         // Authority: a client can only ask. Anyone who is not the active Wolf, or who is still on cooldown, is ignored.
-        if (!wolf.enabled) return;
+        if (!wolf.enabled || wolf.IsCarrying) return;
         if (character != null && !character.HasChosen) return;
-        if (Time.time - lastServerAttackTime < cooldown - 0.1f) return; // small tolerance for network jitter
-        lastServerAttackTime = Time.time;
+        // A slash that the network delays must not make the NEXT one (sent in time) look too early: the times are kept as a schedule, so the average stays one per cooldown.
+        if (Time.time < serverNextAttack - attackJitterTolerance) { Debug.Log("Slash refused: cooldown"); return; }
+        serverNextAttack = Mathf.Max(serverNextAttack, Time.time) + cooldown;
 
         // Validate what the owner's screen says: a real direction, a camera-possible pitch, an eye near where the server sees the Wolf.
         Vector3 serverEye = AttackOrigin();
@@ -196,7 +226,7 @@ public class WolfAttack : NetworkBehaviour
             Vector3 flat = new Vector3(direction.x, 0f, direction.z); if (flat.sqrMagnitude < 1e-6f) flat = transform.forward;
             direction = (Quaternion.LookRotation(flat.normalized, Vector3.up) * Quaternion.Euler(-pitch, 0f, 0f)) * Vector3.forward;
         }
-        if (!IsFinite(eye) || (eye - serverEye).magnitude > maxOriginError) eye = serverEye;   // implausible: use the server's own idea of the eye
+        eye = IsFinite(eye) ? serverEye + Vector3.ClampMagnitude(eye - serverEye, maxOriginError) : serverEye;   // too far: as far as allowed, not all the way back
 
         ComputeSlash(eye, direction, out Vector3 center, out Quaternion rotation, out bool onSurface);
         Vector3 origin = eye;
@@ -213,7 +243,7 @@ public class WolfAttack : NetworkBehaviour
         // All three boxes are tested in this one call, and share ONE "already hit" set: a player touched by
         // two or three of the boxes is still damaged exactly once for this attack.
         var alreadyHit = new HashSet<Health>();
-        bool hitSomething = false, hitPlayer = false;
+        bool hitSomething = false, hitPlayer = false, parried = false;
 
         // One place decides whether a player can be hit and applies the damage, so the claw boxes and the close zone share
         // the same rules and the same "already hit" set.
@@ -224,14 +254,21 @@ public class WolfAttack : NetworkBehaviour
             if (target.TryGetComponent(out PlayerCharacter targetCharacter) && !targetCharacter.HasChosen) return false;   // not in the game yet
             if (claimed ? !ClaimPlausible(target.gameObject, origin) : !Reachable(col, origin, target.gameObject)) return false;   // too far, or behind a tree / wall
             alreadyHit.Add(target);
-            int dealt = target.TakeDamage(PerkedDamage(), DeathCause.Wolf);
-            if (dealt > 0 && target.IsAlive && target.TryGetComponent(out FirstPersonController hidingPig) && hidingPig.IsHiding)   // a Pig hit in a bush is thrown out of it, away from the blow
+            int slash = PerkedDamage();
+            if (target.TryGetComponent(out FirstPersonController guard)) { slash = guard.ServerShieldSlash(slash, wolf, out bool blocked); if (blocked) { parried = true; return false; } }   // the stone shield
+            int dealt = target.TakeDamage(slash, DeathCause.Wolf);
+            if (dealt > 0 && (target.IsAlive || target.IsDown) && target.TryGetComponent(out FirstPersonController hidingPig) && hidingPig.IsHiding)   // a Pig hit in a bush is thrown out of it, away from the blow
                 hidingPig.ServerKnockOutOfBush(target.transform.position - transform.position, 1f);
             if (dealt > 0) hitPlayer = true;
+            if (dealt > 0 && target.TryGetComponent(out FirstPersonController carrier)) carrier.ServerSpillBucket();
             // The Wolf ate a Pig: that (and only that) restores one Hunger segment.
-            if (dealt > 0 && !target.IsAlive && TryGetComponent(out Hunger ownHunger)) ownHunger.ServerFeedWolf();
+            if (dealt > 0 && !target.IsAlive && !target.IsDown && TryGetComponent(out Hunger ownHunger)) ownHunger.ServerFeedWolf();
             return dealt > 0;
         }
+
+        // a Pig inside the hay pile under the cursor is hit instead of the pile
+        var inHay = FirstPersonController.PigIn(aimedPiece);
+        if (inHay != null && inHay.TryGetComponent(out Health inHayHealth) && TryDamagePlayer(inHayHealth, null, true)) hitSomething = true;
 
         // Buildings: the three boxes together may damage at most ONE building piece (the closest one they touch).
         BuildingPiece closestPiece = null;
@@ -307,15 +344,32 @@ public class WolfAttack : NetworkBehaviour
             if (nearestSquirrel != null) { squirrelManager.ServerEaten(nearestSquirrel); wolf.ServerCancelTurbo(); hitSomething = true; }   // a squirrel is a hit too: the hit marker and the shake   // a squirrel caught in the turbo sprint stops it
         }
 
-        if (closestPiece != null && !hitPlayer)   // one thing per hit: if a Pig was hit, the wall is not
+        if (Islands != null && Islands.ServerSlash(origin, lookDirection, maxAttackRange, PerkedDamage())) hitSomething = true;   // the old tree and its roots (the Wolf's island)
+
+        if (!hitPlayer && !parried) { var trap = TrapAhead(origin, lookDirection); if (trap != null) { closestPiece = null; trap.ServerRemove(); hitSomething = true; } }   // a trap lies too low for the claws: looking at it is enough
+        if (closestPiece != null && !hitPlayer && !parried)   // one thing per hit: if a Pig was hit, the wall is not
         {
             var squirrels = FindAnyObjectByType<SquirrelManager>();   // the squirrel buff adds damage against buildings only
             int pieceDamage = squirrels != null ? Mathf.RoundToInt(PerkedDamage() * squirrels.BuildingDamageMultiplier) : PerkedDamage();
+            if (Islands != null && closestPiece.PieceMaterial == BuildCatalog.PartMaterial.Wood) pieceDamage = Mathf.RoundToInt(pieceDamage * Islands.WoodDamageMultiplier);   // the old tree was hurt today
             if (closestPiece.ServerDamage(pieceDamage) > 0) hitSomething = true;
         }   // the same damage as against a Pig
 
         ShowSlashRpc(center, rotation, onSurface);   // every player EXCEPT the owner (who already saw it instantly)
         if (hitSomething) HitConfirmRpc(hitPlayer);         // only the Wolf's owner sees the hit feedback
+    }
+
+    /// <summary>The trap on the ground where the Wolf looks, within the reach of a slash (or null).</summary>
+    private BuildingPiece TrapAhead(Vector3 eye, Vector3 look)
+    {
+        BuildingPiece best = null; float bestAngle = 22f;
+        foreach (var p in FindObjectsByType<BuildingPiece>())
+        {
+            if (!p.IsSpawned || p.Kind != BuildCatalog.PieceKind.Trap || p.TrapSprung) continue;
+            var to = p.transform.position - eye; if (new Vector2(to.x, to.z).magnitude > maxAttackRange) continue;
+            float angle = Vector3.Angle(look, to); if (angle < bestAngle) { bestAngle = angle; best = p; }
+        }
+        return best;
     }
 
     /// <summary>Server: is a Pig that the Wolf's screen says was hit close enough? Its body (at the server's position) must be within the normal reach plus lagForgiveness.</summary>
@@ -358,6 +412,15 @@ public class WolfAttack : NetworkBehaviour
             if (Vector3.Angle(rotation * Vector3.forward, nearest - origin) > proximityHalfAngle) continue;
             Consider(target, col);
         }
+        // What the crosshair is ON counts too, even if only a part of the Pig shows behind a beam or a trunk
+        Vector3 look = rotation * Vector3.forward;
+        var pointed = FirstSolidCollider(origin, look, maxAttackRange);
+        if (pointed != null)
+        {
+            var inHay = FirstPersonController.PigIn(pointed.GetComponentInParent<BuildingPiece>()); var target = inHay != null ? inHay.GetComponent<Health>() : pointed.GetComponentInParent<Health>();
+            if (target != null && target != ownHealth && target.IsAlive && target.IsSpawned && !pigs.Contains(target.NetworkObjectId)
+                && (!target.TryGetComponent(out PlayerCharacter pc) || pc.HasChosen)) pigs.Add(target.NetworkObjectId);
+        }
         float bestDistance = float.MaxValue;
         foreach (var squirrel in FindObjectsByType<Squirrel>())
         {
@@ -374,6 +437,18 @@ public class WolfAttack : NetworkBehaviour
                     if (dist < bestDistance) { bestDistance = dist; squirrelId = squirrel.NetworkObjectId; }
                     break;
                 }
+            }
+        }
+        if (squirrelId == 0)   // none in the claws: the one under the crosshair, if nothing solid is in front of it
+        {
+            float clear = squirrelAimReach; if (FirstSolidAlong(origin, look, squirrelAimReach, out float solid)) clear = solid + squirrelAimRadius;
+            float nearest = float.MaxValue;
+            foreach (var squirrel in FindObjectsByType<Squirrel>())
+            {
+                if (squirrel == null || !squirrel.IsSpawned || squirrel.Caught) continue;
+                Vector3 to = squirrel.transform.position + Vector3.up * 0.3f - origin; float along = Vector3.Dot(to, look);
+                if (along <= 0f || along > clear || along >= nearest || (to - look * along).magnitude > squirrelAimRadius) continue;
+                nearest = along; squirrelId = squirrel.NetworkObjectId;
             }
         }
         pigIds = pigs.ToArray();
@@ -473,6 +548,29 @@ public class WolfAttack : NetworkBehaviour
     /// <summary>Seconds until the next blow can be made (owner).</summary>
     public float BlowCooldownLeft => Mathf.Max(0f, nextLocalBlow - Time.time);
 
+    private float blowStartedOwner;
+
+    /// <summary>Owner: a NEW press of a movement key (or jump) while blowing stops the breath, so the Wolf can get out of the way. A key still held from the charge does not count.</summary>
+    private void CheckBlowCancel()
+    {
+        var kb = Keyboard.current;
+        if (kb == null || !IsBlowing || Time.time - blowStartedOwner < 0.15f) return;
+        if (!(kb.wKey.wasPressedThisFrame || kb.aKey.wasPressedThisFrame || kb.sKey.wasPressedThisFrame || kb.dKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame)) return;
+        StopBlowing();
+    }
+
+    /// <summary>Owner: ends the running breath now; the normal cooldown starts from here.</summary>
+    public void StopBlowing()
+    {
+        if (!IsOwner || !IsBlowing) return;
+        blowActiveUntilOwner = 0f; nextLocalBlow = Time.time + blowCooldown;
+        foreach (var cone in FindObjectsByType<BlowCone>()) if (cone.Follows(wolf)) cone.StopNow();   // at once on this screen
+        StopBlowRpc();
+    }
+
+    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+    private void StopBlowRpc() { if (Time.time < blowEnd) ServerCancelBlow(); }
+
     private void HandleBlowInput(Mouse mouse)
     {
         if (Time.time < nextLocalBlow || wolf.IsStunned || wolf.IsSuper) { blowCharging = false; return; }   // not while stunned or in the super sprint
@@ -488,6 +586,7 @@ public class WolfAttack : NetworkBehaviour
         if (blowChargeTime < blowChargeSeconds - 0.01f) return;   // only a FULL cast blows: letting go early blows nothing
         nextLocalBlow = Time.time + blowSustainSeconds + blowCooldown;
         blowActiveUntilOwner = Time.time + blowSustainSeconds;
+        blowStartedOwner = Time.time;
         BlowRpc(wolf.EyePosition, wolf.LookDirection, Mathf.Clamp01(blowChargeTime / blowChargeSeconds));
     }
 
@@ -539,12 +638,12 @@ public class WolfAttack : NetworkBehaviour
             if (pig.IsHiding && bushesForBlow != null && pig.HiddenBush >= 0 && pig.HiddenBush < bushesForBlow.BushCount) { var bc = bushesForBlow.Centres[pig.HiddenBush]; chest = new Vector3(bc.x, p.transform.position.y, bc.y); }   // a hidden Pig counts where its bush is
             Vector3 to = chest - mouth; float distance = to.magnitude;
             if (distance > range || distance < 0.05f || Vector3.Angle(direction, to) > blowConeSpread7) continue;
-            if (Physics.Raycast(mouth, to / distance, out RaycastHit block, distance, ~0, QueryTriggerInteraction.Ignore) && block.collider.GetComponentInParent<FirstPersonController>() != pig) continue;
+            if (Physics.Raycast(mouth, to / distance, out RaycastHit block, distance, ~0, QueryTriggerInteraction.Ignore) && block.collider.GetComponentInParent<FirstPersonController>() != pig && (!pig.InPile || block.collider.GetComponentInParent<BuildingPiece>() != pig.HiddenPile)) continue;
             Vector3 away = new Vector3(to.x, 0f, to.z); if (away.sqrMagnitude < 0.01f) away = new Vector3(direction.x, 0f, direction.z);
             if (pig.IsHiding)   // a Pig in a bush is thrown out and the bush is blown away
             {
                 int bush = pig.HiddenBush;
-                pig.ServerForceLeaveBush();
+                pig.ServerForceLeaveBush(away);
                 var blown = FindAnyObjectByType<DemolishedProps>();
                 if (blown != null && bush >= 0) blown.ServerRemoveBush(bush);
             }
@@ -559,7 +658,7 @@ public class WolfAttack : NetworkBehaviour
                 {
                     pigCarry -= pigWhole;
                     int dealtByBreath = pigHealth.TakeDamage(pigWhole, DeathCause.Wolf);
-                    if (dealtByBreath > 0 && !pigHealth.IsAlive && TryGetComponent(out Hunger wolfHunger)) wolfHunger.ServerFeedWolf();   // a Pig that dies of the breath feeds the Wolf too
+                    if (dealtByBreath > 0 && !pigHealth.IsAlive && !pigHealth.IsDown && TryGetComponent(out Hunger wolfHunger)) wolfHunger.ServerFeedWolf();   // a Pig that dies of the breath feeds the Wolf too
                 }
                 blowPigCarry[pigHealth] = pigCarry;
             }
@@ -583,6 +682,10 @@ public class WolfAttack : NetworkBehaviour
             }
         }
 
+        var greatFire = FindAnyObjectByType<GreatFire>();   // the fire on the Wolf's second island
+        if (greatFire != null) greatFire.ServerBlowPits(mouth, direction, range, blowConeSpread7, dt);
+        if (greatFire != null) greatFire.ServerBlown(mouth, direction, range, blowConeSpread7, share01 * Mathf.Lerp(0.5f, 1f, charge));
+
         // BUILDINGS: a grid of rays through the cone; the first piece each ray meets takes its share of the damage in this step
         var hit = new HashSet<BuildingPiece>();
         var basis = Quaternion.LookRotation(direction);
@@ -594,9 +697,18 @@ public class WolfAttack : NetworkBehaviour
                 var piece = h2.collider.GetComponentInParent<BuildingPiece>();
                 if (piece != null) hit.Add(piece);
             }
+        foreach (var low in FindObjectsByType<BuildingPiece>())   // traps and hay piles are small and low: the rays pass over them
+        {
+            if (!low.IsSpawned || low.Collapsing || hit.Contains(low) || (low.Kind != BuildCatalog.PieceKind.Trap && low.Kind != BuildCatalog.PieceKind.HayPile)) continue;
+            var to = low.transform.position + Vector3.up * (low.Kind == BuildCatalog.PieceKind.Trap ? 0.15f : 0.7f) - mouth; float far = to.magnitude;
+            if (far > range || far < 0.05f || Vector3.Angle(direction, to) > blowConeSpread7) continue;
+            if (Physics.Raycast(mouth, to / far, out RaycastHit inWay, Mathf.Max(0f, far - 0.3f), ~0, QueryTriggerInteraction.Ignore) && inWay.collider.GetComponentInParent<BuildingPiece>() != low && !inWay.collider.transform.IsChildOf(transform)) continue;
+            hit.Add(low);
+        }
         foreach (var piece in hit)
         {
             float share = piece.PieceMaterial == BuildCatalog.PartMaterial.Hay ? 1f : piece.PieceMaterial == BuildCatalog.PartMaterial.Wood ? blowWoodShare : blowStoneShare;
+            if (Islands != null && piece.PieceMaterial == BuildCatalog.PartMaterial.Wood) share *= Islands.WoodDamageMultiplier;
             blowCarry.TryGetValue(piece, out float carry);
             carry += blowTotalBuildingDamage * Mathf.Lerp(0.5f, 1f, charge) * share * share01;   // the total over the whole blow, in small parts
             int whole = Mathf.FloorToInt(carry);
@@ -610,7 +722,7 @@ public class WolfAttack : NetworkBehaviour
     [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
     private void BlowRpc(Vector3 eye, Vector3 direction, float charge)
     {
-        if (!wolf.enabled || (character != null && !character.HasChosen)) return;
+        if (!wolf.enabled || wolf.IsCarrying || (character != null && !character.HasChosen)) return;
         if (Time.time - lastServerBlow < blowCooldown - 0.3f) return;
         if (!IsFinite(direction) || !IsFinite(eye) || direction.sqrMagnitude < 0.25f) return;
         lastServerBlow = Time.time;
@@ -628,11 +740,20 @@ public class WolfAttack : NetworkBehaviour
         BlowCone.Spawn(mouth, direction, range, blowConeSpread7, blowSustainSeconds + 0.3f, blowTintSoft, wolf);   // the cone turns with the Wolf
     }
 
+    private GUIStyle blowHint;
+
     private void OnGUI()
     {
         if (LobbyHud.Waiting) return;
-        if (!blowCharging || !IsSpawned || !IsOwner) return;
-        float scale = Mathf.Clamp(Screen.height / 1080f, 1f, 2f);
+        if (!IsSpawned || !IsOwner || (!blowCharging && !IsBlowing)) return;
+        float scale = UiScale.Value;
+        if (!blowCharging)   // blowing: say how to get out of it
+        {
+            if (blowHint == null) { blowHint = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold }; blowHint.normal.textColor = new Color(0.8f, 0.93f, 1f); blowHint.hover.textColor = blowHint.active.textColor = blowHint.normal.textColor; }
+            blowHint.fontSize = Mathf.RoundToInt(16f * scale);
+            GUI.Label(new Rect(0f, Screen.height - 158f * scale, Screen.width, 26f * scale), "MOVE TO STOP BLOWING", blowHint);
+            return;
+        }
         GUI.depth = -12;
         float w = 260f * scale, h = 12f * scale;
         var rect = new Rect((Screen.width - w) * 0.5f, Screen.height - 150f * scale, w, h);

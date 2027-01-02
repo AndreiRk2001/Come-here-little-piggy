@@ -15,7 +15,7 @@ public class CharacterAnimator : MonoBehaviour
     {
         public Transform root, hips, legL, legR, kneeL, kneeR, armL, armR, head, torso;
         public Transform[] tail = new Transform[0];
-        public GameObject toolBuild, toolSledge, toolStone;
+        public GameObject toolBuild, toolSledge, toolStone, toolShield;
         public Transform cape;   // the wolf fur, worn on a Pig's back   // the Pig tools (inactive until selected)
         public float thighLen, shinLen;   // metres: needed to keep the feet on the ground when the knees bend
     }
@@ -147,7 +147,32 @@ public class CharacterAnimator : MonoBehaviour
         return pigController != null ? pigController.CrouchAmount : 0f;
     }
 
-    private void LateUpdate()
+    private void LateUpdate() { Animate(); PlaceEarsInHay(); }
+
+    private readonly System.Collections.Generic.List<(Transform ear, Vector3 position, Quaternion rotation, Vector3 scale)> movedEars = new System.Collections.Generic.List<(Transform, Vector3, Quaternion, Vector3)>();
+    [Tooltip("How much bigger the ears are while they stick out of a hay pile, so they can be noticed.")]
+    [SerializeField] private float earHayScale = 1.6f;
+
+    /// <summary>A Pig in a hay pile: the ears do not sit over the pile, they come out of one side of it. They go back on the head when it leaves.</summary>
+    private void PlaceEarsInHay()
+    {
+        bool inHay = hiddenNow && model != null && pigController != null && pigController.HiddenPile != null;
+        if (!inHay)
+        {
+            foreach (var moved in movedEars) if (moved.ear != null) { moved.ear.SetLocalPositionAndRotation(moved.position, moved.rotation); moved.ear.localScale = moved.scale; }
+            movedEars.Clear(); return;
+        }
+        var ears = model.EarTransforms;
+        if (movedEars.Count != ears.Count || (ears.Count > 0 && movedEars[0].ear != ears[0])) { movedEars.Clear(); foreach (var e in ears) movedEars.Add((e, e.localPosition, e.localRotation, e.localScale)); }
+        var pile = pigController.HiddenPile; float side = pile.NetworkObjectId * 137.5f % 360f;   // the same side on every screen, another one for each pile
+        for (int i = 0; i < ears.Count; i++)
+        {
+            HayPileLook.EarSpot(i, side, out Vector3 at, out Quaternion turn);
+            ears[i].SetPositionAndRotation(pile.transform.position + at, turn); ears[i].localScale = movedEars[i].scale * earHayScale;
+        }
+    }
+
+    private void Animate()
     {
         if (rig == null || rig.torso == null) return;
         float dt = Mathf.Max(Time.deltaTime, 0.0001f);
@@ -218,7 +243,7 @@ public class CharacterAnimator : MonoBehaviour
         int held = !wolf && pigController != null && alive ? pigController.HeldSlot : -1;
         if (rig.toolBuild != null && rig.toolBuild.activeSelf != (held == 0)) rig.toolBuild.SetActive(held == 0);
         if (rig.toolSledge != null && rig.toolSledge.activeSelf != (held == 1)) rig.toolSledge.SetActive(held == 1);
-        if (rig.toolStone != null && rig.toolStone.activeSelf != (held == 2)) rig.toolStone.SetActive(held == 2);
+        if (rig.toolStone != null && rig.toolStone.activeSelf != (held == 2 && !pigController.ShieldUp)) rig.toolStone.SetActive(held == 2 && !pigController.ShieldUp);
         if (rig.cape != null)
         {
             bool furOn = !wolf && pigController != null && alive && pigController.FurActive;
@@ -226,6 +251,7 @@ public class CharacterAnimator : MonoBehaviour
             if (furOn) rig.cape.localRotation = Quaternion.Euler(8f + walkAmount * 30f + Mathf.Sin(clock * 9f) * 6f * walkAmount, 0f, Mathf.Sin(clock * 5f) * 3f * walkAmount);   // it streams out behind a running Pig
         }
         float rollL = -armRoll, rollR = armRoll;
+        bool shieldOn = !wolf && pigController != null && alive && pigController.ShieldUp; if (rig.toolShield != null && rig.toolShield.activeSelf != shieldOn) rig.toolShield.SetActive(shieldOn);
         if (held != 0 && held != 2) { buildSwingT = -1f; buildLean = 0f; }
         if (held == 1) { armL = SledgeArmL + armL * 0.1f; armR = SledgeArmR + armR * 0.1f; rollL = SledgeRollL; rollR = SledgeRollR; }   // both hands on the handle, across the body
         else if (held == 2)
@@ -261,6 +287,9 @@ public class CharacterAnimator : MonoBehaviour
             armR = pose + armR * 0.1f; rollR = 0f;   // no roll: the hammer stays held out in front, across the body, not against the belly
         }
 
+        if (!wolf && pigController != null && alive && pigController.CarriesBucket) { armL = armR = -58f; rollL = 12f; rollR = -12f; }   // both hands on the bucket
+        if (shieldOn) { armR = -82f; rollR = -14f; }   // the shield in front of the body
+
         // SUPER SPRINT: the Wolf gallops like a dog: body nearly horizontal, all four legs on the ground, the head forward.
         float superTarget = (wolf && alive && wolfController != null && wolfController.IsSuper) ? 1f : 0f;
         superBlend = Mathf.MoveTowards(superBlend, superTarget, (superTarget > superBlend ? 6f : 1.4f) * dt);   // it gets up slowly after the run
@@ -292,14 +321,12 @@ public class CharacterAnimator : MonoBehaviour
         // the hidden Pig sinks so that the bases of its ears sit just under the top of THIS bush: the ears come out of the leaves
         // The hidden Pig sinks until the bases of BOTH ears are a little under the real leaves at the place where each ear stands.
         // This is measured every frame from the ears themselves, so it holds for every bush size and shape and for whatever the head does.
-        if (hiddenNow && bushes != null && hiddenBushIndex >= 0 && model != null && sinkAmount > 0.99f)
+        if (hiddenNow && model != null && sinkAmount > 0.99f && !pigController.InPile)
         {
             float worst = float.MinValue;
             foreach (var ear in model.EarTransforms)
             {
-                float surface = bushes.SurfaceHeight(hiddenBushIndex, ear.position.x, ear.position.z);
-                if (surface < 0f) surface = bushes.TopHeight(hiddenBushIndex) * 0.75f;   // an ear just outside the leaves: use a typical height
-                worst = Mathf.Max(worst, ear.position.y - (surface + earRise));
+                worst = Mathf.Max(worst, ear.position.y - (pigController.CoverHeight(ear.position) + earRise));
             }
             if (worst > float.MinValue) sinkDepth = Mathf.Clamp(sinkDepth + worst * 0.5f, 0f, 1.6f);
         }

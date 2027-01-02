@@ -312,7 +312,12 @@ MonoBehaviour:
   walkSpeed: 5
   jumpHeight: 1.2
   gravity: -26
-  sprintMultiplier: 1.25
+  fallGravityMultiplier: 2.2
+  staminaSprintSpeed: 1.5
+  sprintStaminaSeconds: 5
+  sprintRegenSeconds: 10
+  sprintRegenDelay: 1
+  sprintEmptyLockSeconds: 2
   sprintFovBoost: 12
   fovChangeSpeed: 8
   crouchSpeedMultiplier: 0.8
@@ -323,6 +328,60 @@ MonoBehaviour:
   spawnRadius: 3
   spawnHeight: 1.05
   lockCursor: 1
+  stoneCost: 3
+  throwCooldown: 3
+  throwSpeedWeakest: 16
+  throwSpeedMax: 30
+  throwChargeSeconds: 1
+  aimSpeedFactor: 0.65
+  stoneStunSeconds: 0.5
+  stunMinCharge: 0.9
+  stoneGravity: 14
+  stoneDamage: 5
+  stoneSlowFactor: 0.6
+  stoneSlowSeconds: 1
+  climbSideSpeed: 1.6
+  climbSpeed: 3
+  zoomFovFactor: 0.6
+  zoomLookFactor: 0.6
+  pushDeceleration: 14
+  throwLiftWeakDegrees: 4
+  throwLiftFullDegrees: 30
+  pushRampPerSecond: 1.5
+  pigBodyScale: 0.9
+  furRevealDistance: 3
+  knockSpeed: 9
+  mostTraps: 2
+  mostHayPiles: 4
+  teleportRange: 20
+  teleportWindup: 0.75
+  teleportGrace: 0.1
+  teleportCooldown: 22.5
+  teleportWalkFactor: 0.1
+  teleportBrokenStun: 1
+  shieldParrySeconds: 0.4
+  shieldParryStun: 1
+  shieldDamageShare: 0.5
+  shieldWalkFactor: 0.5
+  shieldCooldown: 5
+  shieldRest: 1
+  bucketWalkFactor: 0.75
+  bucketFillSeconds: 5
+  scaldRange: 4
+  scaldHalfAngle: 25
+  scaldDamage: 50
+  scaldStunSeconds: 1
+  skillStartPoints: 0
+  skillPointsPerNight: 3
+  skillActiveCost: 3
+  skillGatherSpeed: 0.1
+  skillMoveSpeed: 0.03
+  skillRepairDiscount: 0.1
+  skillWoodHp: 0.1
+  skillStunSeconds: 0.5
+  skillMaxHp: 10
+  skillRegenPerTenSeconds: 1
+  skillRegenPause: 10
 --- !u!114 &5593605983018444892
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -335,7 +394,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Unity.Netcode.Runtime::Unity.Netcode.NetworkObject
-  GlobalObjectIdHash: 184213438
+  GlobalObjectIdHash: 1671548422
   InScenePlacedSourceGlobalObjectIdHash: 0
   GhostObject: {fileID: 0}
   HasGhost: 0
@@ -427,6 +486,7 @@ MonoBehaviour:
     material: {fileID: 2100000, guid: f51059a984e817d449b0437ddebc3e52, type: 2}
     usesWolfController: 0
   bodyRenderer: {fileID: 7034486579675966537}
+  bookOpenSeconds: 1.2
 --- !u!114 &4771441837257275400
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -448,15 +508,27 @@ MonoBehaviour:
   walkSpeed: 5
   jumpHeight: 1.2
   gravity: -26
+  fallGravityMultiplier: 2.2
   sprintMultiplier: 1.25
   sprintFovBoost: 12
   fovChangeSpeed: 8
+  superRunSpeed: 12
+  superSeconds: 7
+  superRefillSeconds: 20
+  superNightDrainSeconds: 1
+  superDoubleTapSeconds: 0.3
+  superFovBoost: 14
+  superEaseTime: 0.47
+  blowWalkFactor: 0.1
+  hitSlowSeconds: 1.5
+  hitSlowFactor: 0.5
   crouchSpeedMultiplier: 0.85
   crouchHeightFactor: 0.5
   crouchTransitionSpeed: 10
   mouseSensitivity: 0.1
   maxLookAngle: 85
   lockCursor: 1
+  superMinSeconds: 0.1
 --- !u!114 &1884089904382073919
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -471,6 +543,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::Health
   ShowTopMostFoldoutHeaderGroup: 1
   maxHealth: 100
+  wolfMaxHealth: 150
 --- !u!114 &6911342717665319364
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -487,7 +560,6 @@ MonoBehaviour:
   barHeight: 28
   margin: 24
   hungerHeight: 22
-  buffHeight: 12
   barGap: 6
 --- !u!114 &5991215074327218420
 MonoBehaviour:
@@ -502,15 +574,15 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::WolfAttack
   ShowTopMostFoldoutHeaderGroup: 1
-  damage: 20
+  hitDamage: 25
   cooldown: 1
   pieceSize: {x: 0.4, y: 2.3, z: 1.4}
   pieceSpacing: 0.9
   pieceStaggerY: 0.25
   pieceRollDegrees: -38
   clawTexture: {fileID: 2800000, guid: 43e5c9274d2059b4a97489329a830c97, type: 3}
-  hitboxScale: 0.75
-  clawVisualSize: {x: 1.65, y: 1.65}
+  hitboxFactor: 0.6
+  clawPictureSize: {x: 1.32, y: 1.32}
   clawPivot: {x: 0.474, y: 0.582}
   slashForward: 2
   slashSurfaceOffset: 0.08
@@ -524,11 +596,27 @@ MonoBehaviour:
   proximityHalfAngle: 80
   hitMarkSeconds: 0.2
   hitStopSeconds: 0.04
-  shakeMagnitude: 0.05
-  shakeSeconds: 0.12
+  hitShakeMagnitude: 0.1
+  hitShakeSeconds: 0.2
+  blowChargeSeconds: 1.4
+  blowMinChargeSeconds: 0.35
+  blowCooldown: 3
+  blowLengthMetres14: 11.5
+  blowConeSpread7: 27
+  blowSustainSeconds: 3
+  blowPushMetresPerSecond: 0.8
+  blowTotalPigDamage: 5
+  blowTotalBuildingDamage: 30
+  blowWoodShare: 0.4
+  blowStoneShare: 0
+  blowTintSoft: {r: 0.9, g: 0.95, b: 1, a: 0.056}
   maxAttackRange: 3.2
   maxPitchDegrees: 85
   maxOriginError: 3
+  lagForgiveness: 2
+  attackJitterTolerance: 0.3
+  squirrelAimReach: 3.8
+  squirrelAimRadius: 0.4
 --- !u!114 &4087175216159908582
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -576,7 +664,10 @@ MonoBehaviour:
   rotateKey: 32
   rotateBackKey: 34
   snapToggleKey: 21
+  tabLeftKey: 61
+  tabRightKey: 62
   rotateStep: 15
+  ladderWallOffset: 0.17
   snappingOnByDefault: 1
   gridSize: 3
   snapDistance: 3.5
@@ -585,9 +676,11 @@ MonoBehaviour:
   supportTolerance: 0.2
   groundFlatnessTolerance: 0.15
   roofSamePlaceDistance: 2
+  storeyWeight: 0.4
   maxPlaceDistance: 7
   serverDistanceTolerance: 3
   halfExtent: 69
+  plainMargin: 0.5
   placeCooldown: 0.4
 --- !u!114 &6248137849130596877
 MonoBehaviour:
@@ -619,6 +712,9 @@ MonoBehaviour:
   deathMessage: The wolf ate you!
   hungerDeathMessage: You died of hunger!
   reviveCooldown: 1
+  spectateSpeed: 9
+  spectateFastMultiplier: 2.5
+  spectateMargin: 2
 --- !u!114 &5057275734667852653
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -679,14 +775,17 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::PlayerInteractor
   ShowTopMostFoldoutHeaderGroup: 1
+  doorRange: 3.5
   healthBarDistance: 6
   repairRange: 4
   repairSeconds: 1.5
+  repairCooldownSeconds: 5
   eatRange: 4
   eatSeconds: 1
   destroyKey: 25
   destroyRange: 4
   destroySeconds: 1
+  propSeconds: 1.2
   serverRangeTolerance: 2
 --- !u!114 &5038761882679633688
 MonoBehaviour:
@@ -701,9 +800,6 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::ControlsHelpUI
   ShowTopMostFoldoutHeaderGroup: 1
-  buttonSize: 24
-  margin: 10
-  buttonOpacity: 0.55
 --- !u!114 &3814563109379025674
 MonoBehaviour:
   m_ObjectHideFlags: 0

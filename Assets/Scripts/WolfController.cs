@@ -16,7 +16,7 @@ using UnityEngine.InputSystem;
 /// spawn-point placement, enabling the owner's camera/audio listener and hiding/restoring the lobby camera.
 /// </summary>
 [RequireComponent(typeof(CharacterController))]
-public class WolfController : NetworkBehaviour
+public partial class WolfController : NetworkBehaviour
 {
     [Header("References")]
     [Tooltip("Pivot at eye height that pitches up/down. The camera is its child.")]
@@ -118,6 +118,13 @@ public class WolfController : NetworkBehaviour
     {
         if (TryGetComponent(out CharacterAnimator anim)) StunBirds.Spawn(anim.HeadTransform, seconds);
     }
+    private float rootUntil;
+    /// <summary>Owner: a trap holds the feet: no walking or jumping, but it can still look and slash.</summary>
+    public bool IsRooted => IsOwner && Time.time < rootUntil;
+    /// <summary>Server: a trap holds the Wolf for "seconds".</summary>
+    public void ServerRoot(float seconds) { if (IsServer && seconds > 0f) RootRpc(seconds); }
+    [Rpc(SendTo.Owner)]
+    private void RootRpc(float seconds) { rootUntil = Time.time + seconds; superActive = false; }
     public void SlowDown() { if (IsOwner) { slowUntil = Time.time + hitSlowSeconds; slowFactorNow = hitSlowFactor; } }
     /// <summary>Server: slows the Wolf (a stone hit it): speed multiplier "factor" for "seconds".</summary>
     public void ServerSlow(float seconds, float factor) { if (IsServer) SlowRpc(seconds, factor); }
@@ -244,6 +251,7 @@ public class WolfController : NetworkBehaviour
 
         HandleCursorToggle();
         if (Cursor.lockState == CursorLockMode.Locked) HandleLook();
+        UpdateCarry();
         HandleMovement();
     }
 
@@ -305,7 +313,8 @@ public class WolfController : NetworkBehaviour
         bool offerOpen = perks != null && perks.LocalOfferOpen;   // choosing a perk card: the Wolf stands still
         bool breathing = attack != null && (attack.IsBlowing || attack.IsChargingBlow);   // filling the breath or blowing: slow walk only
         if (offerOpen || stunned) { input = Vector2.zero; jumpPressed = false; sprintHeld = false; crouchHeld = false; }
-        if (breathing) sprintHeld = false;
+        if (Time.time < rootUntil) { input = Vector2.zero; jumpPressed = false; sprintHeld = false; }   // in a trap
+        if (breathing || IsCarrying) sprintHeld = false;
         input = Vector2.ClampMagnitude(input, 1f);
 
         // SUPER SPRINT: double-tap Shift, by day, in the forest, with a full bar. Once started it cannot be stopped: only an empty bar ends it.
@@ -317,7 +326,7 @@ public class WolfController : NetworkBehaviour
             {
                 if (Time.time - superStartedAt >= superMinSeconds) { superActive = false; superRecharging = true; lastShiftTap = -9f; }   // Shift again: stop the super sprint (not in its very first moment)
             }
-            else if (!breathing && Time.time - lastShiftTap < superDoubleTapSeconds && day && !superRecharging && superBar >= 0.999f) { superActive = true; superStartedAt = Time.time; lastShiftTap = -9f; }
+            else if (!breathing && !IsCarrying && Time.time - lastShiftTap < superDoubleTapSeconds && day && !superRecharging && superBar >= 0.999f) { superActive = true; superStartedAt = Time.time; lastShiftTap = -9f; }
             else lastShiftTap = Time.time;
         }
         if (superActive)
@@ -346,6 +355,7 @@ public class WolfController : NetworkBehaviour
         else if (crouching) speed *= crouchSpeedMultiplier;
         else if (sprinting) speed *= sprintMultiplier * (perks != null ? perks.PerkSprintMultiplier : 1f);
         if (perks != null) speed *= perks.PerkSpeedMultiplier;
+        if (IsCarrying) speed *= carrySpeedFactor;
         if (slowed) speed *= slowFactorNow;
         if (breathing && !superActive) speed = walkSpeed * blowWalkFactor;   // 10% of the normal walk: slow, but never stuck
         // coming out of the super sprint the speed falls gradually instead of dropping to the sprint at once
@@ -472,9 +482,10 @@ public class WolfController : NetworkBehaviour
     {
         if (LobbyHud.Waiting) return;
         if (!IsSpawned || !IsOwner || !enabled || !CanControl) return;
-        float scale = Mathf.Clamp(Screen.height / 1080f, 1f, 2f);
+        float scale = UiScale.Value;
         var white = Texture2D.whiteTexture;
         GUI.depth = -10;
+        DrawCarry();
 
         if (superActive)   // streaks along the left and right edges, rushing outwards (the Mirror's Edge feel)
         {

@@ -17,7 +17,7 @@ using UnityEngine;
 /// collapseSeconds. Every peer flashes it between its own colours and white while it falls. A collapsing piece no longer
 /// supports anything, so pieces resting on it fall too, one after the other. Only the server changes any of this.
 /// </summary>
-public class BuildingPiece : NetworkBehaviour
+public partial class BuildingPiece : NetworkBehaviour
 {
     [SerializeField] private BuildCatalog catalog;
     [Tooltip("How long a damaged piece stays white.")]
@@ -57,7 +57,9 @@ public class BuildingPiece : NetworkBehaviour
     public int Level => level.Value;
     public int Hp => hp.Value;
     public BuildCatalog.PartMaterial PieceMaterial => (BuildCatalog.PartMaterial)material.Value;
-    public int MaxHp => ItemData != null ? ItemData.HealthFor(PieceMaterial) : 1;
+    private readonly NetworkVariable<int> hpBonus = new NetworkVariable<int>(0);   // percent, from the builder's STURDY WOOD skill at the moment of building
+    private int pendingBonus;
+    public int MaxHp => ItemData != null ? ItemData.HealthFor(PieceMaterial) * (100 + hpBonus.Value) / 100 : 1;
     public bool IsDamaged => hp.Value < MaxHp;
     /// <summary>Client id of the Pig who built this piece (ulong.MaxValue if unknown).</summary>
     public ulong BuilderClientId => builder.Value;
@@ -84,9 +86,9 @@ public class BuildingPiece : NetworkBehaviour
     private bool collapseBodyAdded;
 
     /// <summary>Server only, before Spawn(). Remembered here; the network values are written during spawn.</summary>
-    public void ServerSetup(int itemIndex, int pieceLevel, ulong builderClientId, BuildCatalog.PartMaterial partMaterial)
+    public void ServerSetup(int itemIndex, int pieceLevel, ulong builderClientId, BuildCatalog.PartMaterial partMaterial, int bonusPercent = 0)
     {
-        pendingItem = itemIndex; pendingLevel = pieceLevel; pendingBuilder = builderClientId; pendingMaterial = partMaterial;
+        pendingItem = itemIndex; pendingLevel = pieceLevel; pendingBuilder = builderClientId; pendingMaterial = partMaterial; pendingBonus = bonusPercent;
     }
 
     public override void OnNetworkSpawn()
@@ -97,8 +99,11 @@ public class BuildingPiece : NetworkBehaviour
         {
             item.Value = pendingItem; level.Value = pendingLevel; builder.Value = pendingBuilder;
             material.Value = (byte)pendingMaterial;
-            hp.Value = catalog.items[pendingItem].HealthFor(pendingMaterial);
+            hpBonus.Value = pendingBonus;
+            hp.Value = catalog.items[pendingItem].HealthFor(pendingMaterial) * (100 + pendingBonus) / 100;
             placedAt.Value = NetworkManager.ServerTime.Time;
+            if (IsFirepit && FireRules != null) fireFuel.Value = FireRules.PitStartFuel;   // wood for the first fire, not lit yet: it can be built ahead of the night
+            builtOnFloor = Kind == BuildCatalog.PieceKind.Wall && !WallHasBase(StandingPieces());
         }
 
         hitSerial.OnValueChanged += OnHit;
@@ -117,7 +122,11 @@ public class BuildingPiece : NetworkBehaviour
         if (catalog == null || item.Value < 0 || item.Value >= catalog.items.Length) return;
         catalog.Build(catalog.items[item.Value], transform, true, null, PieceMaterial);
         if (catalog.items[item.Value].hasDoor) BuildDoor();
+        PieceLook.Add(gameObject, catalog, catalog.items[item.Value], PieceMaterial, this, doorPivot);   // before the flames: it hides the plain boxes
         if (catalog.items[item.Value].kind == BuildCatalog.PieceKind.Ladder) BuildLadderZone();
+        if (IsFirepit) Firepit.Add(this);
+        if (IsCauldron) CauldronSteam.Add(this);
+        if (IsTrap) TrapLook.Add(this, catalog);
 
         // A Foundation flattens the grass under it. Every peer does this itself when the piece appears (also for a
         // player who joins later), with the same box, so the cleared patch is identical everywhere.
@@ -142,6 +151,7 @@ public class BuildingPiece : NetworkBehaviour
         hitSerial.OnValueChanged -= OnHit;
         collapseStart.OnValueChanged -= OnCollapseChanged;
         Restore();
+        if (!Collapsing && NetworkManager != null && !NetworkManager.ShutdownInProgress && TryGetComponent(out PieceLook look)) look.Burst();   // broken down or demolished
     }
 
     public override void OnDestroy()
@@ -225,6 +235,41 @@ public class BuildingPiece : NetworkBehaviour
         height = size.y;
     }
 
+    private bool builtOnFloor;   // server only: this wall was put on a floor with no wall or foundation under it
+
+    /// <summary>A Foundation or a Wall right under this wall?</summary>
+    private bool WallHasBase(List<BuildingPiece> all)
+    {
+        var pos = transform.position;
+        foreach (var o in all)
+        {
+            if (o == this || o.Collapsing) continue;
+            if (o.Kind != BuildCatalog.PieceKind.Foundation && o.Kind != BuildCatalog.PieceKind.Wall) continue;
+            o.Footprint(out Vector2 half, out float height);
+            if (Mathf.Abs(o.transform.position.y + height - pos.y) > supportHeightTolerance) continue;
+            if (InsideFootprint(pos, o.transform.position, o.transform.eulerAngles.y, half, supportTolerance)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>A standing Wall whose top is under this roof? (Also used by the Build System.)</summary>
+    public bool RestsOnWall(IReadOnlyList<BuildingPiece> all)
+    {
+        var pos = transform.position; float yaw = transform.eulerAngles.y;
+        Footprint(out Vector2 roofHalf, out _);
+        foreach (var o in all)
+        {
+            if (o == this || o.Collapsing || o.ItemData == null || o.Kind != BuildCatalog.PieceKind.Wall) continue;
+            o.Footprint(out _, out float height);
+            if (Mathf.Abs(o.transform.position.y + height - pos.y) > supportHeightTolerance) continue;
+            if (InsideFootprint(o.transform.position, pos, yaw, roofHalf, supportTolerance)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Two roofs on cells that share an edge (3 m apart, not diagonal).</summary>
+    public static bool RoofsTouch(Vector3 a, Vector3 b) { float d = new Vector2(a.x - b.x, a.z - b.z).magnitude; return d > 2f && d < 3.3f; }
+
     /// <summary>The same rules the Build System uses to allow a placement, applied to a piece that already stands.</summary>
     private bool HasSupport(List<BuildingPiece> all)
     {
@@ -238,14 +283,27 @@ public class BuildingPiece : NetworkBehaviour
                 return false;
 
             case BuildCatalog.PieceKind.Wall:
-                // a Wall stands on a Foundation (level 1) or on another Wall (the next level)
+                // a Wall stands on a Foundation (level 1) or on another Wall (the next level); one that was built on a floor stands on that floor
+                if (WallHasBase(all)) return true;
+                if (builtOnFloor)
+                    foreach (var o in all)
+                    {
+                        if (o.Collapsing || o.Kind != BuildCatalog.PieceKind.Roof || Mathf.Abs(o.transform.position.y - pos.y) > supportHeightTolerance) continue;
+                        o.Footprint(out Vector2 half, out _);
+                        if (InsideFootprint(pos, o.transform.position, o.transform.eulerAngles.y, half, supportTolerance)) return true;
+                    }
+                return false;
+
+            case BuildCatalog.PieceKind.Firepit:
+            case BuildCatalog.PieceKind.Cauldron:
+                // on the ground, or on a foundation or floor that still stands
+                foreach (var hit in Physics.RaycastAll(pos + Vector3.up, Vector3.down, 1.08f, ~0, QueryTriggerInteraction.Ignore))
+                    if (hit.collider.gameObject.name == "Ground") return true;
                 foreach (var o in all)
                 {
-                    if (o == this || o.Collapsing) continue;
-                    if (o.Kind != BuildCatalog.PieceKind.Foundation && o.Kind != BuildCatalog.PieceKind.Wall) continue;
+                    if (o == this || o.Collapsing || (o.Kind != BuildCatalog.PieceKind.Foundation && o.Kind != BuildCatalog.PieceKind.Roof)) continue;
                     o.Footprint(out Vector2 half, out float height);
-                    if (Mathf.Abs(o.transform.position.y + height - pos.y) > supportHeightTolerance) continue;
-                    if (InsideFootprint(pos, o.transform.position, o.transform.eulerAngles.y, half, supportTolerance)) return true;
+                    if (Mathf.Abs(o.transform.position.y + height - pos.y) <= supportHeightTolerance && InsideFootprint(pos, o.transform.position, o.transform.eulerAngles.y, half, supportTolerance)) return true;
                 }
                 return false;
 
@@ -267,15 +325,10 @@ public class BuildingPiece : NetworkBehaviour
 
             case BuildCatalog.PieceKind.Roof:
             {
-                // a Roof rests on at least one Wall whose top is under it
-                Footprint(out Vector2 roofHalf, out _);
+                // a Roof rests on at least one Wall whose top is under it, or on the Roof next to it if that one rests on a Wall
+                if (RestsOnWall(all)) return true;
                 foreach (var o in all)
-                {
-                    if (o == this || o.Collapsing || o.Kind != BuildCatalog.PieceKind.Wall) continue;
-                    o.Footprint(out _, out float height);
-                    if (Mathf.Abs(o.transform.position.y + height - pos.y) > supportHeightTolerance) continue;
-                    if (InsideFootprint(o.transform.position, pos, yaw, roofHalf, supportTolerance)) return true;
-                }
+                    if (o != this && !o.Collapsing && o.Kind == BuildCatalog.PieceKind.Roof && Mathf.Abs(o.transform.position.y - pos.y) <= supportHeightTolerance && RoofsTouch(pos, o.transform.position) && o.RestsOnWall(all)) return true;
                 return false;
             }
         }
@@ -380,7 +433,7 @@ public class BuildingPiece : NetworkBehaviour
         zone.AddComponent<LadderZone>();
         var box = zone.AddComponent<BoxCollider>();
         box.isTrigger = true;
-        box.center = new Vector3(0f, 1.6f, 0.55f); box.size = new Vector3(0.9f, 3.2f, 0.9f);
+        box.center = new Vector3(0f, 1.6f, 0.4f); box.size = new Vector3(0.6f, 3.2f, 0.6f);   // tight: a Pig that only walks past must not be caught by it
     }
 
     /// <summary>Does this ray pass through the doorway of this piece (open or closed)? So the door can be worked by looking at the opening.</summary>
@@ -408,6 +461,75 @@ public class BuildingPiece : NetworkBehaviour
         doorOpen.Value = !doorOpen.Value;
     }
 
+    // ------------------------------------------------------------------ the fire of a firepit: wood burns away, E lights it or feeds it, the Wolf's breath puts it out
+
+    private readonly NetworkVariable<bool> fireLit = new NetworkVariable<bool>(false);
+    private readonly NetworkVariable<double> fireEnds = new NetworkVariable<double>(0d);   // burning: the server time when the wood is gone
+    private readonly NetworkVariable<float> fireFuel = new NetworkVariable<float>(0f);     // not burning: seconds of wood that lie ready
+
+    public bool IsFirepit => Kind == BuildCatalog.PieceKind.Firepit || IsCauldron;   // a cauldron is a firepit with a pot on it (CauldronWater)
+    public bool FireLit => IsSpawned && fireLit.Value && !Collapsing && FireFuel > 0f;
+    /// <summary>Seconds it can still burn.</summary>
+    public float FireFuel => !IsSpawned || NetworkManager == null ? 0f : fireLit.Value ? Mathf.Max(0f, (float)(fireEnds.Value - NetworkManager.ServerTime.Time)) : fireFuel.Value;
+
+    private GreatFire fireRules; private GreatFire FireRules { get { if (fireRules == null) fireRules = FindAnyObjectByType<GreatFire>(); return fireRules; } }
+    /// <summary>What E would do: 0 = light it, 1 = add wood (and light it), 2 = it is full.</summary>
+    public int FireAction => FireRules == null ? 2 : FireFuel <= 0.5f ? 1 : !FireLit ? 0 : FireFuel > FireRules.PitMaxFuel - FireRules.PitFuelPerLoad * 0.5f ? 2 : 1;
+    public int FireWood => FireRules != null ? FireRules.PitWoodPerLoad : 0;
+
+    /// <summary>A Pig at the firepit pressed E (any Pig, not only its builder).</summary>
+    public void RequestTendFire() { if (IsSpawned && IsFirepit) TendFireRpc(); }
+
+    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
+    private void TendFireRpc(RpcParams rpcParams = default)
+    {
+        if (Collapsing || !IsFirepit || FireRules == null) return;
+        if (!NetworkManager.ConnectedClients.TryGetValue(rpcParams.Receive.SenderClientId, out var client) || client.PlayerObject == null) return;
+        var player = client.PlayerObject;
+        if ((player.TryGetComponent(out WolfController wolf) && wolf.IsActiveWolf) || (player.TryGetComponent(out Health health) && !health.IsAlive)) return;
+        if (Vector3.Distance(player.transform.position, transform.position) > 6f) return;
+        float fuel = FireFuel; int action = FireAction;
+        if (action == 2) return;
+        if (action == 1) { if (!player.TryGetComponent(out Inventory inventory) || !inventory.ServerTrySpend(FireRules.PitWoodPerLoad, 0, 0)) return; fuel = Mathf.Min(FireRules.PitMaxFuel, fuel + FireRules.PitFuelPerLoad); }
+        fireEnds.Value = NetworkManager.ServerTime.Time + fuel; fireLit.Value = true;
+    }
+
+    /// <summary>Server only: the breath of the Wolf; the wood that is left stays and can be lit again.</summary>
+    public void ServerBlowOutFire() { if (!IsServer || !fireLit.Value) return; fireFuel.Value = FireFuel; fireLit.Value = false; }
+
+    // ------------------------------------------------------------------ a trap: the Wolf that steps on it is hurt and held, then the trap is used up
+
+    [Header("Trap (PROVISIONAL numbers)")]
+    [Tooltip("How near the middle of the trap the feet of the Wolf must come, metres.")]
+    [SerializeField] private float trapRadius = 0.75f;
+    [SerializeField] private int trapDamage = 10;
+    [SerializeField] private float trapHoldSeconds = 1.5f;
+    [Tooltip("The Wolf sees a trap only from this close, metres (before it has snapped shut).")]
+    [SerializeField] private float trapSeenFrom = 4f;
+    private readonly NetworkVariable<double> trapSprungAt = new NetworkVariable<double>(0d);   // 0 = still open
+    private WolfController[] trapWolves = new WolfController[0]; private float nextTrapLook;
+
+    public bool IsTrap => Kind == BuildCatalog.PieceKind.Trap;
+    public bool TrapSprung => trapSprungAt.Value > 0d;
+    public float TrapSeenFrom => trapSeenFrom;
+
+    private void ServerTrapTick()
+    {
+        if (Collapsing) return;
+        double now = NetworkManager.ServerTime.Time;
+        if (TrapSprung) { if (now - trapSprungAt.Value >= trapHoldSeconds) ServerRemove(); return; }
+        if (Time.time >= nextTrapLook) { nextTrapLook = Time.time + 0.5f; trapWolves = FindObjectsByType<WolfController>(); }
+        foreach (var wolf in trapWolves)
+        {
+            if (wolf == null || !wolf.IsActiveWolf || !wolf.TryGetComponent(out Health life) || !life.IsAlive || !wolf.TryGetComponent(out CharacterController body)) continue;
+            var at = wolf.transform.position;
+            if (new Vector2(at.x - transform.position.x, at.z - transform.position.z).magnitude > trapRadius || Mathf.Abs(body.bounds.min.y - transform.position.y) > 0.5f) continue;   // jumping over it is fine
+            trapSprungAt.Value = now;
+            life.TakeDamage(trapDamage, DeathCause.Trap); wolf.ServerRoot(trapHoldSeconds);
+            return;
+        }
+    }
+
     private bool highlighted;
     /// <summary>Local only: the Pig is looking at this piece, so it is lit up a little.</summary>
     public void SetHighlighted(bool on) { highlighted = on; }
@@ -422,7 +544,7 @@ public class BuildingPiece : NetworkBehaviour
         if (!want && !tintOn) return;
         if (tintRenderers == null)
         {
-            tintRenderers = GetComponentsInChildren<MeshRenderer>();
+            tintRenderers = GetComponentsInChildren<MeshRenderer>(true);
             tintBase = new Color[tintRenderers.Length];
             for (int i = 0; i < tintRenderers.Length; i++) tintBase[i] = tintRenderers[i].sharedMaterial != null && tintRenderers[i].sharedMaterial.HasProperty("_BaseColor") ? tintRenderers[i].sharedMaterial.GetColor("_BaseColor") : Color.white;
             tintBlock = new MaterialPropertyBlock();
@@ -450,6 +572,9 @@ public class BuildingPiece : NetworkBehaviour
         if (!IsSpawned) return;
         UpdateDoor();
         UpdateBlowTint();
+        if (IsServer && IsTrap) ServerTrapTick();
+        if (IsServer && IsCauldron) ServerPotTick();
+        if (IsServer && fireLit.Value && FireFuel <= 0f) { fireFuel.Value = 0f; fireLit.Value = false; }   // burnt down
 
         if (Collapsing)
         {

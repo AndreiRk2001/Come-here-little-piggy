@@ -416,6 +416,23 @@ public class ForestGenerator : MonoBehaviour
         }
     }
 
+    [Header("Sick forest (the old tree is hurt)")]
+    [Tooltip("The colour of every tree is multiplied by this when the forest is completely sick.")]
+    [SerializeField] private Color sickTint = new Color(0.78f, 0.4f, 0.32f);
+    [Tooltip("Seconds from healthy to completely sick.")]
+    [SerializeField] private float sickenSeconds = 6f;
+    private readonly List<Color> healthyColors = new List<Color>(); private float sickness;
+
+    /// <summary>0 = healthy, 1 = dark and rotten. The colour follows slowly. Display only.</summary>
+    public void SetSickness(float amount)
+    {
+        amount = Mathf.Clamp01(amount);
+        if (Mathf.Approximately(sickness, amount)) return;
+        sickness = Mathf.MoveTowards(sickness, amount, Time.deltaTime / Mathf.Max(0.1f, sickenSeconds));
+        for (int i = 0; i < createdMaterials.Count && i < healthyColors.Count; i++)
+            if (createdMaterials[i] != null && createdMaterials[i].HasProperty("_BaseColor")) createdMaterials[i].SetColor("_BaseColor", healthyColors[i] * Color.Lerp(Color.white, sickTint, sickness));
+    }
+
     private Material CreateTintedCopy(Material source, Color tint)
     {
         if (source == null) return null;
@@ -429,7 +446,7 @@ public class ForestGenerator : MonoBehaviour
         if (copy.HasProperty("_SpecularHighlights")) copy.SetFloat("_SpecularHighlights", 0f);
         if (copy.HasProperty("_EnvironmentReflections")) copy.SetFloat("_EnvironmentReflections", 0f);
         copy.EnableKeyword("_SPECULARHIGHLIGHTS_OFF"); copy.EnableKeyword("_ENVIRONMENTREFLECTIONS_OFF");
-        createdMaterials.Add(copy);
+        createdMaterials.Add(copy); healthyColors.Add(copy.HasProperty("_BaseColor") ? copy.GetColor("_BaseColor") : Color.white);
         return copy;
     }
 
@@ -506,7 +523,7 @@ public class ForestGenerator : MonoBehaviour
     private void ReleaseRuntimeObjects()
     {
         foreach (var m in createdMaterials) DestroyInstance(m);
-        createdMaterials.Clear();
+        createdMaterials.Clear(); healthyColors.Clear(); sickness = 0f;
         batches = new Batch[0];
         if (colliderHolder != null) { DestroyInstance(colliderHolder); colliderHolder = null; }
         foreach (var tm in trunkMeshes) DestroyInstance(tm);
@@ -528,11 +545,20 @@ public class ForestGenerator : MonoBehaviour
     [SerializeField] private float treeShadowDistance = 62f;
     [Tooltip("Trees are about this big (a sphere around the trunk, metres): used to decide whether one is in view.")]
     [SerializeField] private float treeCullRadius = 8f;
+    [Tooltip("From this distance a simpler tree is drawn (about half the triangles), metres.")]
+    [SerializeField] private float lodMiddleDistance = 30f;
+    [Tooltip("From this distance the simplest tree is drawn (about a quarter of the triangles), metres.")]
+    [SerializeField] private float lodFarDistance = 60f;
     public float TreeDrawDistance { get => treeDrawDistance; set => treeDrawDistance = Mathf.Max(20f, value); }
     public float TreeShadowDistance { get => treeShadowDistance; set => treeShadowDistance = Mathf.Max(0f, value); }
 
     private readonly Plane[] frustum = new Plane[6];
-    private Matrix4x4[] visibleScratch = new Matrix4x4[0], shadowScratch = new Matrix4x4[0];
+
+    // How a tree is drawn: near (full, with shadow), middle (simpler, with shadow), far with a shadow, far without, and only the shadow (out of view).
+    // The simpler shapes are the mesh LODs Unity makes on import ("Generate Mesh LODs" on the tree models); a mesh without them is drawn in full.
+    private static readonly (int lod, ShadowCastingMode shadow)[] Looks = { (0, ShadowCastingMode.On), (1, ShadowCastingMode.On), (2, ShadowCastingMode.On), (0, ShadowCastingMode.Off), (1, ShadowCastingMode.Off), (2, ShadowCastingMode.Off), (1, ShadowCastingMode.ShadowsOnly) };
+    private readonly Matrix4x4[][] scratch = new Matrix4x4[7][];
+    private readonly int[] counts = new int[7];
 
     private void OnBeginCameraRendering(ScriptableRenderContext context, Camera cam)
     {
@@ -544,14 +570,13 @@ public class ForestGenerator : MonoBehaviour
         // not culled by Unity, so this has to be done here.)
         GeometryUtility.CalculateFrustumPlanes(cam, frustum);
         Vector3 eye = cam.transform.position;
-        float drawSqr = treeDrawDistance * treeDrawDistance, shadowSqr = treeShadowDistance * treeShadowDistance;
+        float drawSqr = treeDrawDistance * treeDrawDistance, shadowSqr = treeShadowDistance * treeShadowDistance, middleSqr = lodMiddleDistance * lodMiddleDistance, farSqr = lodFarDistance * lodFarDistance;
         var bounds = new Bounds(eye, new Vector3(treeDrawDistance * 2f, 60f, treeDrawDistance * 2f));
         foreach (var batch in batches)
         {
             if (batch == null || batch.mesh == null || batch.matrices.Length == 0) continue;
             int total = batch.matrices.Length;
-            if (visibleScratch.Length < total) { visibleScratch = new Matrix4x4[total]; shadowScratch = new Matrix4x4[total]; }
-            int visibleCount = 0, shadowCount = 0;
+            for (int k = 0; k < Looks.Length; k++) { counts[k] = 0; if (scratch[k] == null || scratch[k].Length < total) scratch[k] = new Matrix4x4[total]; }
             for (int i = 0; i < total; i++)
             {
                 var m = batch.matrices[i];
@@ -560,18 +585,19 @@ public class ForestGenerator : MonoBehaviour
                 if (d2 > drawSqr) continue;
                 bool inView = true;
                 for (int k = 0; k < 6; k++) { var pl = frustum[k]; if (pl.normal.x * p.x + pl.normal.y * p.y + pl.normal.z * p.z + pl.distance < -treeCullRadius) { inView = false; break; } }
-                if (inView) visibleScratch[visibleCount++] = m;
-                else if (d2 <= shadowSqr) shadowScratch[shadowCount++] = m;
+                bool shadow = d2 <= shadowSqr;   // farther than that no shadow is drawn anyway
+                int look;
+                if (inView) look = (d2 < middleSqr ? 0 : d2 < farSqr ? 1 : 2) + (shadow ? 0 : 3); else if (shadow) look = 6; else continue;
+                scratch[look][counts[look]++] = m;
             }
+            int lods = batch.mesh.GetIndexCount(0) < 3900 ? 1 : batch.mesh.lodCount;   // the bare trees are light and would lose their thin twigs
             for (int s = 0; s < batch.materials.Length; s++)
-            {
-                Draw(batch.mesh, s, batch.materials[s], visibleScratch, visibleCount, cam, bounds, ShadowCastingMode.On);
-                Draw(batch.mesh, s, batch.materials[s], shadowScratch, shadowCount, cam, bounds, ShadowCastingMode.ShadowsOnly);
-            }
+                for (int k = 0; k < Looks.Length; k++)
+                    Draw(batch.mesh, s, batch.materials[s], scratch[k], counts[k], cam, bounds, Looks[k].shadow, Mathf.Min(Looks[k].lod, lods - 1));
         }
     }
 
-    private void Draw(Mesh mesh, int submesh, Material material, Matrix4x4[] instanceData, int count, Camera cam, Bounds bounds, ShadowCastingMode mode)
+    private void Draw(Mesh mesh, int submesh, Material material, Matrix4x4[] instanceData, int count, Camera cam, Bounds bounds, ShadowCastingMode mode, int lod)
     {
         if (material == null || count <= 0) return;
 
@@ -581,7 +607,8 @@ public class ForestGenerator : MonoBehaviour
             layer = gameObject.layer,
             shadowCastingMode = mode,
             receiveShadows = true,
-            worldBounds = bounds
+            worldBounds = bounds,
+            forceMeshLod = lod
         };
 
         for (int start = 0; start < count; start += MaxInstancesPerCall)

@@ -33,6 +33,7 @@ public class FpsCounter : MonoBehaviour
             style = new GUIStyle(GUI.skin.label) { fontSize = fontSize, fontStyle = FontStyle.Bold };
         }
 
+        UiScale.Begin(out _, out _);
         string text = $"{fps:0} FPS  ({frameMs:0.0} ms)";
         var rect = new Rect(11f, 11f, 300f, 30f);
 
@@ -41,5 +42,6 @@ public class FpsCounter : MonoBehaviour
         style.normal.textColor = fps >= 55f ? Color.green : (fps >= 30f ? Color.yellow : Color.red); style.hover.textColor = style.normal.textColor;
         rect.x -= 1f; rect.y -= 1f;
         GUI.Label(rect, text, style);
+        UiScale.End();
     }
 }

@@ -239,13 +239,14 @@ public class BushField : MonoBehaviour
         if (white == null) { white = new Texture2D(1, 1) { hideFlags = HideFlags.DontSave }; white.SetPixel(0, 0, Color.white); white.Apply(); }
         GUI.depth = 50;
         var previous = GUI.color;
-        GUI.color = new Color(0.1f, 0.4f, 0.12f, veilOpacity);
+        GUI.color = pig.InPile ? new Color(0.42f, 0.3f, 0.06f, pig.TeleportAiming ? 0f : veilOpacity) : new Color(0.1f, 0.4f, 0.12f, veilOpacity);   // straw or leaves; no veil while it chooses where to teleport
+        string leave = pig.InPile ? "HIDDEN  -  MOVE TO LEAVE THE HAY" : "HIDDEN  -  MOVE TO LEAVE THE BUSH";
         GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), white);
         GUI.color = previous;
 
-        var hint = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(20f * Mathf.Clamp(Screen.height / 1080f, 1f, 2f)) };
-        var rect = new Rect(0f, Screen.height * 0.8f, Screen.width, 36f);
-        hint.normal.textColor = Color.black; hint.hover.textColor = hint.active.textColor = hint.normal.textColor; GUI.Label(new Rect(rect.x + 1.5f, rect.y + 1.5f, rect.width, rect.height), "HIDDEN  -  MOVE TO LEAVE THE BUSH", hint);
-        hint.normal.textColor = new Color(0.8f, 1f, 0.8f); hint.hover.textColor = hint.active.textColor = hint.normal.textColor; GUI.Label(rect, "HIDDEN  -  MOVE TO LEAVE THE BUSH", hint);
+        var hint = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(20f * UiScale.Value) };
+        var rect = new Rect(0f, Screen.height * 0.8f, Screen.width, 36f * UiScale.Value);
+        hint.normal.textColor = Color.black; hint.hover.textColor = hint.active.textColor = hint.normal.textColor; GUI.Label(new Rect(rect.x + 1.5f, rect.y + 1.5f, rect.width, rect.height), leave, hint);
+        hint.normal.textColor = new Color(0.8f, 1f, 0.8f); hint.hover.textColor = hint.active.textColor = hint.normal.textColor; GUI.Label(rect, leave, hint);
     }
 }

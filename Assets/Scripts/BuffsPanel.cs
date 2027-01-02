@@ -12,10 +12,30 @@ public static class BuffsPanel
     private const string OpenKey = "Piggy.BuffsOpen";
     private struct Row { public string title, text, time; public float fraction; public Color colour; }   // fraction < 0: permanent (no bar)
 
+    /// <summary>Room kept for the open list, in 1080p units (4 buffs; more only while more are shown): the thermometer stands above it and does not move when the list opens.</summary>
+    public static float RoomAbove => Mathf.Max(4, lastRows) * 52f + 18f;
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup] private static int lastRows;
     public static bool IsOpen => PlayerPrefs.GetInt(OpenKey, 1) == 1;
     public static void Toggle() { PlayerPrefs.SetInt(OpenKey, IsOpen ? 0 : 1); }
 
     private static string Percent(float v) => "+" + Mathf.RoundToInt(v * 100f) + "%";
+
+    /// <summary>The great fire is out: a freezing night is coming or already here.</summary>
+    private static void AddCold(List<Row> rows, Color colour, bool wolf)
+    {
+        var fire = Object.FindAnyObjectByType<GreatFire>(); if (fire == null || !fire.IsOut) return;
+        rows.Add(new Row { title = "FREEZING NIGHT", text = wolf ? "The Pigs freeze away from a firepit" : "Stay near a lit firepit or lose health", fraction = -1f, colour = colour });
+    }
+
+    private static float PickaxeBonus() { var field = Object.FindAnyObjectByType<ResourceField>(); return field != null ? field.PickaxeStoneSpeed - 1f : 0f; }
+
+    /// <summary>The old tree on the Wolf's island was hurt: both sides see what it means for wooden pieces (the Pigs only once the night has begun).</summary>
+    private static void AddWood(List<Row> rows, Color colour, bool wolf)
+    {
+        var islands = Object.FindAnyObjectByType<IslandSystem>();
+        if (islands == null || islands.WoodBonus < 0.005f || (!wolf && islands.WoodDamageMultiplier <= 1f)) return;
+        rows.Add(new Row { title = "SUFFERING TREE", text = wolf ? Percent(islands.WoodBonus) + " damage to wood tonight" : "Wood takes " + Percent(islands.WoodBonus) + " damage tonight", fraction = -1f, colour = colour });
+    }
 
     /// <summary>Draws the button with its right edge at "right" and its bottom at "bottom", and the list above it.</summary>
     public static void Draw(GameObject player, float right, float bottom, float scale)
@@ -31,8 +51,10 @@ public static class BuffsPanel
             {
                 if (pig.FurActive) rows.Add(new Row { title = "WOLF FUR", text = "Hides you from the Wolf", fraction = Mathf.Clamp01(pig.FurRemaining / 60f), time = Mathf.CeilToInt(pig.FurRemaining) + " s", colour = yellow });
                 { var pn = PigPerks.Names; var pt = PigPerks.Texts; for (int pi = 0; pi < pn.Length; pi++) if (pig.HasPerk(pi)) rows.Add(new Row { title = pn[pi], text = pt[pi], fraction = -1f, colour = new Color(1f, 0.88f, 0.3f) }); }   // golden apple augments
-                if (pig.HasPickaxe) rows.Add(new Row { title = "PICKAXE", text = "Stone gathers 40% faster (permanent)", fraction = -1f, colour = green });
+                if (pig.HasPickaxe) rows.Add(new Row { title = "PICKAXE", text = "Stone gathers " + Percent(PickaxeBonus()).TrimStart('+') + " faster (permanent)", fraction = -1f, colour = green });
             }
+            AddCold(rows, new Color(0.6f, 0.85f, 1f), false);
+            AddWood(rows, new Color(1f, 0.5f, 0.45f), false);
             if (player.TryGetComponent(out Health health) && health.HealLeft > 0)
                 rows.Add(new Row { title = "HEALING FLOWER", text = "Heals 1 HP per second", fraction = Mathf.Clamp01(health.HealLeft / 10f), time = health.HealLeft + " HP left", colour = new Color(1f, 0.5f, 0.6f) });
         }
@@ -49,7 +71,9 @@ public static class BuffsPanel
                 if (sm.NightDamage > 0f) rows.Add(new Row { title = "NIGHT FURY", text = Percent(sm.NightDamage) + " damage tonight", fraction = -1f, colour = yellow });
                 if (sm.NightSprint > 0f) rows.Add(new Row { title = "HUNTER'S DASH", text = Percent(sm.NightSprint) + " sprint speed tonight", fraction = -1f, colour = yellow });
                 if (sm.NightJump > 0f) rows.Add(new Row { title = "ROOF LEAPER", text = Percent(sm.NightJump) + " jump tonight", fraction = -1f, colour = yellow });
-                rows.Add(new Row { title = "SQUIRRELS", text = "Perk cards left today: " + sm.PerkOffersLeftToday + " (each squirrel also heals 1 HP)", fraction = -1f, colour = new Color(0.8f, 0.8f, 0.85f) });
+                AddCold(rows, new Color(0.6f, 0.85f, 1f), true);
+                AddWood(rows, yellow, true);
+                rows.Add(new Row { title = "SQUIRRELS", text = "Perk cards chosen today: " + sm.PerksChosenToday + " / " + sm.PerkOffersPerDay + "   (+" + sm.HealPerSquirrel + " HP each)", fraction = -1f, colour = new Color(0.8f, 0.8f, 0.85f) });
             }
         }
 
@@ -69,6 +93,7 @@ public static class BuffsPanel
         if (e.type == EventType.MouseUp && e.button == 0 && button.Contains(e.mousePosition)) { Toggle(); e.Use(); }
         if (!open) return;
 
+        lastRows = rows.Count;
         float panelW = 400f * scale, rowH = 52f * scale, pad = 10f * scale;
         float panelH = Mathf.Max(1, rows.Count) * rowH + pad;
         var panel = new Rect(right - panelW, button.y - 4f * scale - panelH, panelW, panelH);

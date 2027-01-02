@@ -11,7 +11,7 @@ public class BuildCatalog : ScriptableObject
     public enum PartMaterial { Wood, Stone, Hay }
 
     /// <summary>What a piece is, for the placement rules. Other = no rules defined (not placeable).</summary>
-    public enum PieceKind { Foundation, Wall, Roof, Other, Ladder }
+    public enum PieceKind { Foundation, Wall, Roof, Other, Ladder, Firepit, Trap, HayPile, Cauldron }
 
     [Serializable]
     public struct Part
@@ -44,6 +44,8 @@ public class BuildCatalog : ScriptableObject
         public bool hasDoor;
         [Tooltip("Can only be built in wood (it only shows on the WOOD tab).")]
         public bool woodOnly;
+        [Tooltip("Shown on the OTHERS tab instead of the material tabs. It costs the wood, stone and hay below together, and every part keeps its own material.")]
+        public bool others;
         [Header("Cost (taken from the builder's own inventory)")]
         public int wood;
         public int stone;
@@ -63,6 +65,8 @@ public class BuildCatalog : ScriptableObject
         public Part[] parts = new Part[0];
 
         public bool HasMaterialStats => hayStat.cost > 0 || woodStat.cost > 0 || stoneStat.cost > 0;
+        /// <summary>Can it be made of this material? Things of several resources always; the rest only where a cost is filled in (the ladder and the trap: wood, the hay pile: hay).</summary>
+        public bool MadeOf(PartMaterial m) => others || !HasMaterialStats || Stat(m).cost > 0;
         public MatStat Stat(PartMaterial m) => m == PartMaterial.Stone ? stoneStat : m == PartMaterial.Hay ? hayStat : woodStat;
         public int HealthFor(PartMaterial m) => HasMaterialStats ? Mathf.Max(1, Stat(m).health) : Mathf.Max(1, maxHealth);
         public void CostFor(PartMaterial m, out int woodCost, out int stoneCost, out int hayCost)
@@ -77,6 +81,11 @@ public class BuildCatalog : ScriptableObject
     public Material woodMaterial;
     public Material stoneMaterial;
     public Material hayMaterial;
+    [Header("Walls made of bits (WallLook): first the frame, then the colours of the bits. Empty = the old plain box.")]
+    public Material[] plankMaterials = new Material[0];
+    public Material[] hayWallMaterials = new Material[0];
+    public Material[] stoneWallMaterials = new Material[0];
+    public Material[] WallMaterials(PartMaterial m) => m == PartMaterial.Stone ? stoneWallMaterials : m == PartMaterial.Hay ? hayWallMaterials : plankMaterials;
 
     public Material MaterialFor(PartMaterial m) => m == PartMaterial.Stone ? stoneMaterial : m == PartMaterial.Hay ? hayMaterial : woodMaterial;
 
@@ -124,7 +133,7 @@ public class BuildCatalog : ScriptableObject
             go.transform.localScale = part.scale;
             go.AddComponent<MeshFilter>().sharedMesh = cube;
             var mr = go.AddComponent<MeshRenderer>();
-            mr.sharedMaterial = overrideMaterial != null ? overrideMaterial : MaterialFor(forced ?? part.material);
+            mr.sharedMaterial = overrideMaterial != null ? overrideMaterial : MaterialFor(item.others ? part.material : forced ?? part.material);
             if (overrideMaterial != null) mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             if (colliders && part.solid) go.AddComponent<BoxCollider>();
         }

@@ -16,12 +16,24 @@ MonoBehaviour:
   - displayName: Small Hut
     kind: 3
     buildable: 0
+    hasDoor: 0
+    woodOnly: 0
+    others: 0
     wood: 15
     stone: 5
     hay: 10
     maxHealth: 100
     heightOffset: 0
     allowOnOtherPieces: 0
+    hayStat:
+      cost: 0
+      health: 0
+    woodStat:
+      cost: 0
+      health: 0
+    stoneStat:
+      cost: 0
+      health: 0
     parts:
     - position: {x: 0, y: 1.25, z: -1.9}
       euler: {x: 0, y: 0, z: 0}
@@ -56,12 +68,24 @@ MonoBehaviour:
   - displayName: Lean-to Shelter
     kind: 3
     buildable: 0
+    hasDoor: 0
+    woodOnly: 0
+    others: 0
     wood: 8
     stone: 0
     hay: 6
     maxHealth: 100
     heightOffset: 0
     allowOnOtherPieces: 0
+    hayStat:
+      cost: 0
+      health: 0
+    woodStat:
+      cost: 0
+      health: 0
+    stoneStat:
+      cost: 0
+      health: 0
     parts:
     - position: {x: 0, y: 1, z: -0.9}
       euler: {x: 0, y: 0, z: 0}
@@ -86,6 +110,9 @@ MonoBehaviour:
   - displayName: Foundation / Floor
     kind: 0
     buildable: 1
+    hasDoor: 0
+    woodOnly: 0
+    others: 0
     wood: 4
     stone: 2
     hay: 0
@@ -110,6 +137,9 @@ MonoBehaviour:
   - displayName: Wall
     kind: 1
     buildable: 1
+    hasDoor: 0
+    woodOnly: 0
+    others: 0
     wood: 3
     stone: 1
     hay: 0
@@ -134,6 +164,9 @@ MonoBehaviour:
   - displayName: Roof
     kind: 2
     buildable: 1
+    hasDoor: 0
+    woodOnly: 0
+    others: 0
     wood: 3
     stone: 0
     hay: 4
@@ -159,6 +192,8 @@ MonoBehaviour:
     kind: 1
     buildable: 1
     hasDoor: 1
+    woodOnly: 0
+    others: 0
     wood: 0
     stone: 0
     hay: 0
@@ -193,7 +228,9 @@ MonoBehaviour:
   - displayName: Ladder
     kind: 4
     buildable: 1
+    hasDoor: 0
     woodOnly: 1
+    others: 0
     wood: 4
     stone: 0
     hay: 0
@@ -255,6 +292,384 @@ MonoBehaviour:
       scale: {x: 0.7, y: 0.07, z: 0.07}
       material: 0
       solid: 0
+  - displayName: Firepit
+    kind: 5
+    buildable: 1
+    hasDoor: 0
+    woodOnly: 0
+    others: 1
+    wood: 6
+    stone: 6
+    hay: 6
+    maxHealth: 80
+    heightOffset: 0
+    allowOnOtherPieces: 0
+    hayStat:
+      cost: 0
+      health: 0
+    woodStat:
+      cost: 0
+      health: 0
+    stoneStat:
+      cost: 0
+      health: 0
+    parts:
+    - position: {x: 0, y: 0.13, z: 0.56}
+      euler: {x: 0, y: 0, z: 0}
+      scale: {x: 0.34, y: 0.26, z: 0.24}
+      material: 1
+      solid: 1
+    - position: {x: 0.35996103, y: 0.13, z: 0.4289849}
+      euler: {x: 0, y: 48, z: 0}
+      scale: {x: 0.34, y: 0.26, z: 0.24}
+      material: 1
+      solid: 1
+    - position: {x: 0.5514923, y: 0.13, z: 0.09724301}
+      euler: {x: 0, y: 80, z: 0}
+      scale: {x: 0.34, y: 0.26, z: 0.24}
+      material: 1
+      solid: 1
+    - position: {x: 0.4849742, y: 0.13, z: -0.28000006}
+      euler: {x: 0, y: 128, z: 0}
+      scale: {x: 0.34, y: 0.26, z: 0.24}
+      material: 1
+      solid: 1
+    - position: {x: 0.19153132, y: 0.13, z: -0.5262278}
+      euler: {x: 0, y: 160, z: 0}
+      scale: {x: 0.34, y: 0.26, z: 0.24}
+      material: 1
+      solid: 1
+    - position: {x: -0.19153129, y: 0.13, z: -0.5262278}
+      euler: {x: 0, y: 208, z: 0}
+      scale: {x: 0.34, y: 0.26, z: 0.24}
+      material: 1
+      solid: 1
+    - position: {x: -0.4849743, y: 0.13, z: -0.28}
+      euler: {x: 0, y: 240, z: 0}
+      scale: {x: 0.34, y: 0.26, z: 0.24}
+      material: 1
+      solid: 1
+    - position: {x: -0.5514924, y: 0.13, z: 0.097242944}
+      euler: {x: 0, y: 288, z: 0}
+      scale: {x: 0.34, y: 0.26, z: 0.24}
+      material: 1
+      solid: 1
+    - position: {x: -0.35996115, y: 0.13, z: 0.42898485}
+      euler: {x: 0, y: 320, z: 0}
+      scale: {x: 0.34, y: 0.26, z: 0.24}
+      material: 1
+      solid: 1
+    - position: {x: 0.047882818, y: 0.27, z: 0.13155697}
+      euler: {x: -48, y: 20, z: 0}
+      scale: {x: 0.12, y: 0.12, z: 0.62}
+      material: 0
+      solid: 0
+    - position: {x: 0.13155697, y: 0.27, z: -0.04788282}
+      euler: {x: -48, y: 110, z: 0}
+      scale: {x: 0.12, y: 0.12, z: 0.62}
+      material: 0
+      solid: 0
+    - position: {x: -0.04788282, y: 0.27, z: -0.13155694}
+      euler: {x: -48, y: 200, z: 0}
+      scale: {x: 0.12, y: 0.12, z: 0.62}
+      material: 0
+      solid: 0
+    - position: {x: -0.13155697, y: 0.27, z: 0.047882814}
+      euler: {x: -48, y: 290, z: 0}
+      scale: {x: 0.12, y: 0.12, z: 0.62}
+      material: 0
+      solid: 0
+    - position: {x: 0, y: 0.05, z: 0}
+      euler: {x: 0, y: 0, z: 0}
+      scale: {x: 0.7, y: 0.08, z: 0.7}
+      material: 2
+      solid: 0
+  - displayName: Trap
+    kind: 6
+    buildable: 1
+    hasDoor: 0
+    woodOnly: 1
+    others: 0
+    wood: 10
+    stone: 0
+    hay: 0
+    maxHealth: 10
+    heightOffset: 0
+    allowOnOtherPieces: 0
+    hayStat:
+      cost: 0
+      health: 0
+    woodStat:
+      cost: 10
+      health: 10
+    stoneStat:
+      cost: 0
+      health: 0
+    parts:
+    - position: {x: 0, y: 0.03, z: 0}
+      euler: {x: 0, y: 0, z: 0}
+      scale: {x: 0.42, y: 0.06, z: 0.42}
+      material: 0
+      solid: 1
+    - position: {x: 0, y: 0.035, z: 0.75}
+      euler: {x: 0, y: 0, z: 0}
+      scale: {x: 0.41, y: 0.07, z: 0.09}
+      material: 0
+      solid: 0
+    - position: {x: 0.10611582, y: 0.065, z: 0.3960296}
+      euler: {x: 0, y: 195, z: 0}
+      scale: {x: 0.06, y: 0.05, z: 0.66}
+      material: 0
+      solid: 0
+    - position: {x: 0.375, y: 0.035, z: 0.649519}
+      euler: {x: 0, y: 30, z: 0}
+      scale: {x: 0.41, y: 0.07, z: 0.09}
+      material: 0
+      solid: 0
+    - position: {x: 0.2899138, y: 0.065, z: 0.28991377}
+      euler: {x: 0, y: 225, z: 0}
+      scale: {x: 0.06, y: 0.05, z: 0.66}
+      material: 0
+      solid: 0
+    - position: {x: 0.649519, y: 0.035, z: 0.375}
+      euler: {x: 0, y: 60, z: 0}
+      scale: {x: 0.41, y: 0.07, z: 0.09}
+      material: 0
+      solid: 0
+    - position: {x: 0.3960296, y: 0.065, z: 0.10611581}
+      euler: {x: 0, y: 255, z: 0}
+      scale: {x: 0.06, y: 0.05, z: 0.66}
+      material: 0
+      solid: 0
+    - position: {x: 0.74999994, y: 0.035, z: 0.000000044703484}
+      euler: {x: 0, y: 90, z: 0}
+      scale: {x: 0.41, y: 0.07, z: 0.09}
+      material: 0
+      solid: 0
+    - position: {x: 0.3960296, y: 0.065, z: -0.10611578}
+      euler: {x: 0, y: 285, z: 0}
+      scale: {x: 0.06, y: 0.05, z: 0.66}
+      material: 0
+      solid: 0
+    - position: {x: 0.649519, y: 0.035, z: -0.3750001}
+      euler: {x: 0, y: 120, z: 0}
+      scale: {x: 0.41, y: 0.07, z: 0.09}
+      material: 0
+      solid: 0
+    - position: {x: 0.28991377, y: 0.065, z: -0.28991374}
+      euler: {x: 0, y: 315, z: 0}
+      scale: {x: 0.06, y: 0.05, z: 0.66}
+      material: 0
+      solid: 0
+    - position: {x: 0.37500006, y: 0.035, z: -0.64951897}
+      euler: {x: 0, y: 150, z: 0}
+      scale: {x: 0.41, y: 0.07, z: 0.09}
+      material: 0
+      solid: 0
+    - position: {x: 0.10611584, y: 0.065, z: -0.39602953}
+      euler: {x: 0, y: 345, z: 0}
+      scale: {x: 0.06, y: 0.05, z: 0.66}
+      material: 0
+      solid: 0
+    - position: {x: -0.00000006556708, y: 0.035, z: -0.75}
+      euler: {x: 0, y: 180, z: 0}
+      scale: {x: 0.41, y: 0.07, z: 0.09}
+      material: 0
+      solid: 0
+    - position: {x: -0.10611583, y: 0.065, z: -0.39602962}
+      euler: {x: 0, y: 15, z: 0}
+      scale: {x: 0.06, y: 0.05, z: 0.66}
+      material: 0
+      solid: 0
+    - position: {x: -0.375, y: 0.035, z: -0.64951897}
+      euler: {x: 0, y: 210, z: 0}
+      scale: {x: 0.41, y: 0.07, z: 0.09}
+      material: 0
+      solid: 0
+    - position: {x: -0.28991374, y: 0.065, z: -0.28991383}
+      euler: {x: 0, y: 45, z: 0}
+      scale: {x: 0.06, y: 0.05, z: 0.66}
+      material: 0
+      solid: 0
+    - position: {x: -0.64951915, y: 0.035, z: -0.375}
+      euler: {x: 0, y: 240, z: 0}
+      scale: {x: 0.41, y: 0.07, z: 0.09}
+      material: 0
+      solid: 0
+    - position: {x: -0.3960296, y: 0.065, z: -0.10611578}
+      euler: {x: 0, y: 75, z: 0}
+      scale: {x: 0.06, y: 0.05, z: 0.66}
+      material: 0
+      solid: 0
+    - position: {x: -0.74999994, y: 0.035, z: 0.000000044703484}
+      euler: {x: 0, y: 270, z: 0}
+      scale: {x: 0.41, y: 0.07, z: 0.09}
+      material: 0
+      solid: 0
+    - position: {x: -0.3960296, y: 0.065, z: 0.10611581}
+      euler: {x: 0, y: 105, z: 0}
+      scale: {x: 0.06, y: 0.05, z: 0.66}
+      material: 0
+      solid: 0
+    - position: {x: -0.64951915, y: 0.035, z: 0.3749999}
+      euler: {x: 0, y: 300, z: 0}
+      scale: {x: 0.41, y: 0.07, z: 0.09}
+      material: 0
+      solid: 0
+    - position: {x: -0.2899138, y: 0.065, z: 0.28991374}
+      euler: {x: 0, y: 135, z: 0}
+      scale: {x: 0.06, y: 0.05, z: 0.66}
+      material: 0
+      solid: 0
+    - position: {x: -0.37500012, y: 0.035, z: 0.64951897}
+      euler: {x: 0, y: 330, z: 0}
+      scale: {x: 0.41, y: 0.07, z: 0.09}
+      material: 0
+      solid: 0
+    - position: {x: -0.10611591, y: 0.065, z: 0.39602956}
+      euler: {x: 0, y: 165, z: 0}
+      scale: {x: 0.06, y: 0.05, z: 0.66}
+      material: 0
+      solid: 0
+  - displayName: Hay Pile (hide, teleport)
+    kind: 7
+    buildable: 1
+    hasDoor: 0
+    woodOnly: 0
+    others: 0
+    wood: 0
+    stone: 0
+    hay: 10
+    maxHealth: 100
+    heightOffset: 0
+    allowOnOtherPieces: 0
+    hayStat:
+      cost: 10
+      health: 100
+    woodStat:
+      cost: 0
+      health: 0
+    stoneStat:
+      cost: 0
+      health: 0
+    parts:
+    - position: {x: 0, y: 0.9, z: 0}
+      euler: {x: 0, y: 0, z: 0}
+      scale: {x: 1.55, y: 1.8, z: 1.55}
+      material: 2
+      solid: 1
+  - displayName: Cauldron
+    kind: 8
+    buildable: 1
+    hasDoor: 0
+    woodOnly: 0
+    others: 1
+    wood: 6
+    stone: 12
+    hay: 0
+    maxHealth: 100
+    heightOffset: 0
+    allowOnOtherPieces: 0
+    hayStat:
+      cost: 0
+      health: 0
+    woodStat:
+      cost: 0
+      health: 0
+    stoneStat:
+      cost: 0
+      health: 0
+    parts:
+    - position: {x: 0, y: 0.13, z: 0.56}
+      euler: {x: 0, y: 0, z: 0}
+      scale: {x: 0.34, y: 0.26, z: 0.24}
+      material: 1
+      solid: 1
+    - position: {x: 0.35996103, y: 0.13, z: 0.4289849}
+      euler: {x: 0, y: 48, z: 0}
+      scale: {x: 0.34, y: 0.26, z: 0.24}
+      material: 1
+      solid: 1
+    - position: {x: 0.5514923, y: 0.13, z: 0.09724301}
+      euler: {x: 0, y: 80, z: 0}
+      scale: {x: 0.34, y: 0.26, z: 0.24}
+      material: 1
+      solid: 1
+    - position: {x: 0.4849742, y: 0.13, z: -0.28000006}
+      euler: {x: 0, y: 128, z: 0}
+      scale: {x: 0.34, y: 0.26, z: 0.24}
+      material: 1
+      solid: 1
+    - position: {x: 0.19153132, y: 0.13, z: -0.5262278}
+      euler: {x: 0, y: 160, z: 0}
+      scale: {x: 0.34, y: 0.26, z: 0.24}
+      material: 1
+      solid: 1
+    - position: {x: -0.19153129, y: 0.13, z: -0.5262278}
+      euler: {x: 0, y: 208, z: 0}
+      scale: {x: 0.34, y: 0.26, z: 0.24}
+      material: 1
+      solid: 1
+    - position: {x: -0.4849743, y: 0.13, z: -0.28}
+      euler: {x: 0, y: 240, z: 0}
+      scale: {x: 0.34, y: 0.26, z: 0.24}
+      material: 1
+      solid: 1
+    - position: {x: -0.5514924, y: 0.13, z: 0.097242944}
+      euler: {x: 0, y: 288, z: 0}
+      scale: {x: 0.34, y: 0.26, z: 0.24}
+      material: 1
+      solid: 1
+    - position: {x: -0.35996115, y: 0.13, z: 0.42898485}
+      euler: {x: 0, y: 320, z: 0}
+      scale: {x: 0.34, y: 0.26, z: 0.24}
+      material: 1
+      solid: 1
+    - position: {x: 0.047882818, y: 0.27, z: 0.13155697}
+      euler: {x: -48, y: 20, z: 0}
+      scale: {x: 0.12, y: 0.12, z: 0.62}
+      material: 0
+      solid: 0
+    - position: {x: 0.13155697, y: 0.27, z: -0.04788282}
+      euler: {x: -48, y: 110, z: 0}
+      scale: {x: 0.12, y: 0.12, z: 0.62}
+      material: 0
+      solid: 0
+    - position: {x: -0.04788282, y: 0.27, z: -0.13155694}
+      euler: {x: -48, y: 200, z: 0}
+      scale: {x: 0.12, y: 0.12, z: 0.62}
+      material: 0
+      solid: 0
+    - position: {x: -0.13155697, y: 0.27, z: 0.047882814}
+      euler: {x: -48, y: 290, z: 0}
+      scale: {x: 0.12, y: 0.12, z: 0.62}
+      material: 0
+      solid: 0
+    - position: {x: 0, y: 0.05, z: 0}
+      euler: {x: 0, y: 0, z: 0}
+      scale: {x: 0.7, y: 0.08, z: 0.7}
+      material: 2
+      solid: 0
+    - position: {x: 0, y: 0.83, z: 0}
+      euler: {x: 0, y: 0, z: 0}
+      scale: {x: 0.75, y: 0.6, z: 0.75}
+      material: 1
+      solid: 1
   woodMaterial: {fileID: 2100000, guid: 9d66fa0d3ce3c77449076a4eabac77be, type: 2}
   stoneMaterial: {fileID: 2100000, guid: aee5cc84443524347bd6b9842f528b06, type: 2}
   hayMaterial: {fileID: 2100000, guid: 2523269bd5876974a92b6dda455514d3, type: 2}
+  plankMaterials:
+  - {fileID: 2100000, guid: fda958ef23a4978448cec730d625c681, type: 2}
+  - {fileID: 2100000, guid: 0e7a4f39693e2d64589e733e4cbef5ce, type: 2}
+  - {fileID: 2100000, guid: 3ae00e7dd816e984c89fcc00e942f940, type: 2}
+  - {fileID: 2100000, guid: 08d5cd5c738243445a8c4f5c264a80e5, type: 2}
+  hayWallMaterials:
+  - {fileID: 2100000, guid: 90ff016ae8dca7545b889205ce7c4495, type: 2}
+  - {fileID: 2100000, guid: 2048b3cb816fc014aadc4770f4f05afd, type: 2}
+  - {fileID: 2100000, guid: f45de3f9f8aa63e47a4b4c87d252d1af, type: 2}
+  - {fileID: 2100000, guid: 200b83d15e682ad4c8311246158dfd6b, type: 2}
+  stoneWallMaterials:
+  - {fileID: 2100000, guid: a83d3da3f084bf34dbd117a9196ae1d1, type: 2}
+  - {fileID: 2100000, guid: 5190c657cec0ee04c976909059a1f2a1, type: 2}
+  - {fileID: 2100000, guid: a2ce5040360dc744db47209d8a60cb12, type: 2}
+  - {fileID: 2100000, guid: bbfee683e3452f04b87b52d5411d3627, type: 2}

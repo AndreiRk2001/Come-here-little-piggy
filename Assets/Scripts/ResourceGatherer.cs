@@ -37,7 +37,7 @@ public class ResourceGatherer : NetworkBehaviour
     /// <summary>Only Pigs may gather: not the Wolf, not a dead player, not someone still choosing a character.</summary>
     public bool CanGatherNow =>
         character != null && character.HasChosen && (wolf == null || !wolf.enabled) && (health == null || health.IsAlive) && !IsHiding;
-    private bool IsHiding => TryGetComponent(out FirstPersonController pig) && pig.IsHiding;   // a hiding Pig gathers nothing
+    private bool IsHiding => TryGetComponent(out FirstPersonController pig) && (pig.IsHiding || pig.CarriesBucket);   // a hiding Pig gathers nothing, and a bucket takes both hands
 
     public int TargetId => targetId;
     public int GatheringId => gatheringId;
@@ -185,10 +185,21 @@ public class ResourceGatherer : NetworkBehaviour
         GUI.color = Color.Lerp(Color.white, new Color(0.75f, 0.03f, 0.03f), pulse);
         GUI.DrawTexture(new Rect(cx - dot * 0.5f, cy - dot * 0.5f, dot, dot), Texture2D.whiteTexture);
 
+        // the Wolf's slash cooldown: a thin bar under the crosshair that empties as the next slash becomes possible
+        float cooldownLeft = wolfAttack != null ? wolfAttack.SlashCooldown01 : 0f;
+        if (cooldownLeft > 0.01f)
+        {
+            float s2 = UiScale.Value, bw = 46f * s2, bh = 4f * s2;
+            var bar = new Rect(cx - bw * 0.5f, cy + 16f * s2, bw, bh);
+            GUI.color = new Color(0f, 0f, 0f, 0.5f); GUI.DrawTexture(new Rect(bar.x - 1f, bar.y - 1f, bar.width + 2f, bar.height + 2f), Texture2D.whiteTexture);
+            GUI.color = new Color(1f, 0.85f, 0.4f, 0.95f); GUI.DrawTexture(new Rect(bar.x, bar.y, bar.width * cooldownLeft, bar.height), Texture2D.whiteTexture);
+            GUI.color = Color.white;
+        }
+
         if (targetId >= 0)
         {
             if (promptStyle == null) promptStyle = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.UpperCenter, fontStyle = FontStyle.Bold };
-            float scale = Mathf.Clamp(Screen.height / 1080f, 0.6f, 2f);
+            float scale = UiScale.Value;
             promptStyle.fontSize = Mathf.RoundToInt(20f * scale);
             var r = new Rect(cx - 200f, cy + 34f * scale, 400f, 30f * scale);
             promptStyle.normal.textColor = new Color(0f, 0f, 0f, 0.8f); promptStyle.hover.textColor = promptStyle.active.textColor = promptStyle.normal.textColor;
@@ -202,7 +213,7 @@ public class ResourceGatherer : NetworkBehaviour
     private static void DrawRing(float cx, float cy, float progress)
     {
         const int segments = 96;
-        float scale = Mathf.Clamp(Screen.height / 1080f, 0.6f, 2f);
+        float scale = UiScale.Value;
         float radius = 24f * scale, len = 7f * scale, thick = 3f * scale;
         int filled = Mathf.RoundToInt(segments * progress);
         var matrix = GUI.matrix;

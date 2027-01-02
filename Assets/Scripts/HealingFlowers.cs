@@ -27,7 +27,9 @@ public class HealingFlowers : NetworkBehaviour
     [Tooltip("Day 1: seconds between the first three.")]
     [SerializeField] private float firstSpacingSeconds = 20f;
     [Tooltip("After day 1: a new flower grows after a random time in this range (seconds), while there are fewer than the maximum.")]
-    [SerializeField] private Vector2 regrowSeconds = new Vector2(40f, 80f);
+    [SerializeField] private Vector2 regrowSeconds = new Vector2(25f, 50f);
+    [Tooltip("Share of the flowers that grow on the open plain; the rest grow in the forest.")]
+    [SerializeField, Range(0f, 1f)] private float plainShare = 0.65f;
 
     private struct FlowerData : INetworkSerializable, IEquatable<FlowerData>
     {
@@ -39,6 +41,7 @@ public class HealingFlowers : NetworkBehaviour
     private readonly NetworkList<FlowerData> flowers = new NetworkList<FlowerData>();
     private readonly Dictionary<int, GameObject> shown = new Dictionary<int, GameObject>();
     private DayNightCycle cycle;
+    private ForestZone zone;
     private float nextSpawnAt;
     private int lastPhaseIndex = -1, nextId = 1;
 
@@ -227,9 +230,12 @@ public class HealingFlowers : NetworkBehaviour
     {
         var forest = FindAnyObjectByType<ForestGenerator>(); var cave = FindAnyObjectByType<CaveRoot>();
         float half = (forest != null ? forest.HalfExtent : 60f) - 3f;
-        for (int tries = 0; tries < 40; tries++)
+        if (zone == null) zone = FindAnyObjectByType<ForestZone>();
+        bool onPlain = UnityEngine.Random.value < plainShare;   // drawn once for each flower, then a place is looked for there
+        for (int tries = 0; tries < 120; tries++)
         {
             var p = new Vector3(UnityEngine.Random.Range(-half, half), 0f, UnityEngine.Random.Range(-half, half));
+            if (zone != null && (new Vector2(p.x - zone.Center.x, p.z - zone.Center.y).magnitude < zone.PlainRadiusAt(p)) != onPlain) continue;
             bool ground = false;
             foreach (var hit in Physics.RaycastAll(new Vector3(p.x, 60f, p.z), Vector3.down, 120f, ~0, QueryTriggerInteraction.Ignore))
                 if (hit.collider.gameObject.name == "Ground") { p.y = hit.point.y; ground = true; break; }

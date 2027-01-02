@@ -39,7 +39,7 @@ public class DeathSystem : NetworkBehaviour
     private GUIStyle titleStyle, buttonStyle;
 
     /// <summary>True when this player has a character and 0 HP. Same answer on every peer.</summary>
-    public bool IsDead => IsSpawned && character != null && character.HasChosen && health != null && !health.IsAlive;
+    public bool IsDead => IsSpawned && character != null && character.HasChosen && health != null && !health.IsAlive && !health.IsDown;   // (a Pig that is only down is not dead)
 
     private void Awake()
     {
@@ -55,7 +55,6 @@ public class DeathSystem : NetworkBehaviour
     private void OnHealthChanged(int previous, int now)
     {
         if (!IsOwner) return;
-        if (now <= 0 && previous > 0) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; }   // show the death screen
         if (now > 0 && previous <= 0) { Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false; } // back to playing
         if (now > 0 && previous <= 0) StopSpectating();
     }
@@ -120,13 +119,14 @@ public class DeathSystem : NetworkBehaviour
     private void ReviveRpc()
     {
         // Only a dead player can be revived, and not twice in a row: a revive on a living player is ignored.
-        if (health.IsAlive) return;
+        if (health.IsAlive || health.IsDown) return;
         if (Time.time - lastReviveTime < reviveCooldown) return;
         lastReviveTime = Time.time;
 
         health.ServerRevive();                 // HP back to 100 (no invulnerability)
         if (inventory != null) inventory.ServerResetAll();   // Wood, Stone and Hay back to 0
         if (TryGetComponent(out Hunger hunger)) hunger.ServerResetFull();   // a full stomach again
+        if (TryGetComponent(out FirstPersonController body)) body.ServerSetBodyHeat(1f);   // warm again
         if (TryGetComponent(out AppleBuff buff)) buff.ServerClear();         // fresh start: no leftover buff
         RespawnRpc();                          // the owner moves their own player (movement is owner-driven)
     }
@@ -143,19 +143,19 @@ public class DeathSystem : NetworkBehaviour
 
     private void OnGUI()
     {
+        GUI.depth = -100;
         if (!IsOwner || !IsDead) return;
         if (match == null) match = FindAnyObjectByType<MatchState>();
         if (match != null && match.IsOver) return;
         if (spectating)
         {
-            var hint = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(18f * Mathf.Clamp(Screen.height / 1080f, 1f, 2f)) };
+            var hint = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(18f * UiScale.Value) };
             hint.normal.textColor = new Color(1f, 0.85f, 0.6f); hint.hover.textColor = hint.normal.textColor;
-            GUI.Label(new Rect(0, Screen.height - 70f, Screen.width, 30f), "SPECTATING   -   WASD fly, Space / Ctrl up / down, Shift faster, Esc menu", hint);
+            GUI.Label(new Rect(0, Screen.height - 130f * UiScale.Value, Screen.width, 30f * UiScale.Value), "SPECTATING   -   WASD fly, Space / Ctrl up / down, Shift faster, Esc menu", hint);
             return;
         }    // the result screen takes over (and nobody can revive after the end)
 
-        GUI.depth = -100;
-        float scale = Mathf.Clamp(Screen.height / 1080f, 1f, 2f);
+        float scale = UiScale.Value;
 
         var prev = GUI.color;
         GUI.color = new Color(0.25f, 0f, 0f, 0.82f);
@@ -166,7 +166,7 @@ public class DeathSystem : NetworkBehaviour
         titleStyle.fontSize = Mathf.RoundToInt(54f * scale);
         titleStyle.normal.textColor = new Color(0f, 0f, 0f, 0.9f); titleStyle.hover.textColor = titleStyle.normal.textColor;
         var title = new Rect(0, Screen.height * 0.28f, Screen.width, 90f * scale);
-        string message = health.Cause == DeathCause.Hunger ? hungerDeathMessage : health.Cause == DeathCause.Stones ? "You were stoned to death!" : deathMessage;   // the cause is synced with the death
+        string message = health.Cause == DeathCause.Hunger ? hungerDeathMessage : health.Cause == DeathCause.Trap ? "You died in a trap!" : health.Cause == DeathCause.Stones ? "You were stoned to death!" : health.Cause == DeathCause.Cold ? "You froze to death!" : health.Cause == DeathCause.Bled ? "Nobody came to help you!" : deathMessage;   // the cause is synced with the death
         GUI.Label(new Rect(title.x + 3f, title.y + 3f, title.width, title.height), message, titleStyle);
         titleStyle.normal.textColor = new Color(1f, 0.25f, 0.2f); titleStyle.hover.textColor = titleStyle.normal.textColor;
         GUI.Label(title, message, titleStyle);

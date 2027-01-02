@@ -26,7 +26,7 @@ public struct CycleState : INetworkSerializable, IEquatable<CycleState>
 }
 
 /// <summary>
-/// Repeating DAY (5 min) / NIGHT (5 min) cycle, owned by the server.
+/// Repeating DAY (3 min, a test: it was 5) / NIGHT (3 min) cycle, owned by the server.
 ///
 /// SYNCHRONISATION: the server writes one CycleState (phase, index, the server time the phase started, its length).
 /// Nobody counts a timer: every peer computes  remaining = startTime + duration - NetworkManager.ServerTime.Time,
@@ -42,7 +42,7 @@ public struct CycleState : INetworkSerializable, IEquatable<CycleState>
 public class DayNightCycle : NetworkBehaviour
 {
     [Header("Cycle (seconds)")]
-    [SerializeField] private float dayDuration = 300f;
+    [SerializeField] private float dayDuration = 180f;   // 3 minutes as a test (was 300)
     [SerializeField] private float nightDurationSeconds = 180f;   // 3 minutes (renamed so the old 300 saved in the scene is ignored)
 
     [Header("Wolf rules")]
@@ -76,6 +76,12 @@ public class DayNightCycle : NetworkBehaviour
     [SerializeField] private float wolfNightBrightness = 1.3f;
     [Tooltip("A Pig sees the night this much darker (1 = as is).")]
     [SerializeField] private float pigNightBrightness = 0.75f;
+    [Tooltip("The Pig's night FOG, on its own screen only and everywhere on the map (not the forest-edge band). Linear: everything closer than Start is clear, everything beyond End is lost in the dark. PROVISIONAL.")]
+    [SerializeField] private float pigNightFogStart = 7f;
+    [SerializeField] private float pigNightFogEnd = 17f;
+    [SerializeField] private Color pigNightFogColor = new Color(0.02f, 0.03f, 0.06f);
+    [Tooltip("Dark edges of a Pig's screen at night (tunnel vision): 0 = none, 1 = very strong. PROVISIONAL.")]
+    [SerializeField, Range(0f, 1f)] private float pigNightVignette = 0.45f;
     [SerializeField] private float nightSkyExposure = 0.12f;
     [SerializeField] private Color nightSkyTint = new Color(0.12f, 0.15f, 0.3f);
 
@@ -104,6 +110,9 @@ public class DayNightCycle : NetworkBehaviour
     [SerializeField] private float bannerSeconds = 4f;
     private int bannerIndex = -1; private float bannerUntil;
     private bool lightingCaptured;
+    private bool dayFog; private FogMode dayFogMode; private Color dayFogColor; private float dayFogDensity;
+    private float pigNight;   // 0..1: how night it is for a Pig on THIS screen (0 for the Wolf and in the daytime)
+    private Texture2D vignetteTexture;
 
     private float nextWolfCheck;
     private GUIStyle timerStyle, phaseStyle;
@@ -160,6 +169,7 @@ public class DayNightCycle : NetworkBehaviour
     public override void OnDestroy()
     {
         RestoreLighting();
+        if (vignetteTexture != null) Destroy(vignetteTexture);
         if (skyInstance != null) Destroy(skyInstance);
         base.OnDestroy();
     }
@@ -267,7 +277,7 @@ public class DayNightCycle : NetworkBehaviour
     [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
     private void LastSecondsRpc(int expectedIndex, RpcParams rpcParams = default)
     {
-        if (!IsServer || !IsReady || !SenderIsCreative(rpcParams.Receive.SenderClientId)) return;
+        if (!IsServer || !IsReady || !SenderIsDev(rpcParams.Receive.SenderClientId)) return;
         var s = state.Value;
         if (s.index != expectedIndex || s.phase != (byte)CyclePhase.Day) return;
         const float last = 20f;
@@ -282,14 +292,17 @@ public class DayNightCycle : NetworkBehaviour
     [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
     private void DevActionRpc(int what, RpcParams rpcParams = default)
     {
-        if (!IsServer || !SenderIsCreative(rpcParams.Receive.SenderClientId)) return;
-        if (what == 0) { var squirrels = GetComponent<SquirrelManager>(); if (squirrels != null) squirrels.ServerEaten(null); return; }
+        if (!IsServer || !SenderIsDev(rpcParams.Receive.SenderClientId)) return;
+        if (what == 3) { foreach (var client in NetworkManager.ConnectedClientsList) { var pp = client.PlayerObject; if (pp != null && pp.TryGetComponent(out PlayerCharacter pcc) && pcc.HasChosen && !(pp.TryGetComponent(out WolfController ww) && ww.IsActiveWolf) && pp.TryGetComponent(out Health ph)) ph.TakeDamage(25, DeathCause.Stones); } return; }   // all Pigs -25 HP
+        if (what == 0) { var squirrels = GetComponent<SquirrelManager>(); if (squirrels != null) squirrels.ServerDevOffer(); return; }
         foreach (var client in NetworkManager.ConnectedClientsList)
         {
             var p = client.PlayerObject;
             if (p == null || !p.TryGetComponent(out WolfController wolf) || !wolf.IsActiveWolf) continue;
             if (what == 1 && p.TryGetComponent(out Health h)) h.TakeDamage(50, DeathCause.Stones);
+            if (what == 4 && p.TryGetComponent(out Health hk)) hk.TakeDamage(9999, DeathCause.Stones);   // kill the Wolf (to see the end screen)
             if (what == 2) wolf.ServerStun(1f);
+            if ((what == 5 || what == 6) && TryGetComponent(out IslandSystem islandSystem)) islandSystem.ServerDevToPortal(wolf, what == 6);
         }
     }
 
@@ -305,6 +318,13 @@ public class DayNightCycle : NetworkBehaviour
         var next = skipDay ? CyclePhase.Night : CyclePhase.Day;
         StartPhase(next, NetworkManager.ServerTime.Time, s.index + 1);      // the new phase begins with its full length
         return true;
+    }
+
+    private bool SenderIsDev(ulong clientId)
+    {
+        if (NetworkManager == null || !NetworkManager.ConnectedClients.TryGetValue(clientId, out var client)) return false;
+        var player = client.PlayerObject;
+        return player != null && player.TryGetComponent(out Inventory inventory) && inventory.Dev;
     }
 
     private bool SenderIsCreative(ulong clientId)
@@ -326,6 +346,7 @@ public class DayNightCycle : NetworkBehaviour
             if (forestZone.Contains(player.transform.position, tolerance, forestZone.WolfInset)) continue;   // already where it belongs: never moved
             var caveRoot = FindAnyObjectByType<CaveRoot>();
             if (caveRoot != null && caveRoot.Contains(player.transform.position)) continue;   // in the cave (a room outside the forest): left alone
+            if (TryGetComponent(out IslandSystem islandSystem) && islandSystem.OnAnyIsland(player.transform.position)) continue;   // on its island: left alone
             if (TryFindSafeSpot(player.transform.position, player.gameObject, out var spot)) wolf.ServerTeleport(spot);
         }
     }
@@ -380,6 +401,7 @@ public class DayNightCycle : NetworkBehaviour
             dayColor = sun.color; dayIntensity = sun.intensity; dayRotation = sun.transform.rotation;
             nightRotation = Quaternion.Euler(nightSunEuler);
         }
+        dayFog = RenderSettings.fog; dayFogMode = RenderSettings.fogMode; dayFogColor = RenderSettings.fogColor; dayFogDensity = RenderSettings.fogDensity;
         dayAmbientMode = RenderSettings.ambientMode; dayAmbientIntensity = RenderSettings.ambientIntensity;
         skyOriginal = RenderSettings.skybox;
         if (skyOriginal != null)
@@ -396,6 +418,7 @@ public class DayNightCycle : NetworkBehaviour
         if (!lightingCaptured) return;
         if (sun != null) { sun.color = dayColor; sun.intensity = dayIntensity; sun.transform.rotation = dayRotation; }
         RenderSettings.ambientIntensity = dayAmbientIntensity;
+        RenderSettings.fog = dayFog; RenderSettings.fogMode = dayFogMode; RenderSettings.fogColor = dayFogColor; RenderSettings.fogDensity = dayFogDensity;
         if (skyOriginal != null) RenderSettings.skybox = skyOriginal;
     }
 
@@ -455,6 +478,11 @@ public class DayNightCycle : NetworkBehaviour
         { var lp = NetworkManager != null && NetworkManager.LocalClient != null ? NetworkManager.LocalClient.PlayerObject : null;
           if (lp != null && lp.TryGetComponent(out PlayerCharacter lpc) && lpc.HasChosen) roleNight = Mathf.Lerp(1f, lp.TryGetComponent(out WolfController lw) && lw.IsActiveWolf ? wolfNightBrightness : pigNightBrightness, 1f - d); }
 
+        pigNight = 0f;
+        { var lp2 = NetworkManager != null && NetworkManager.LocalClient != null ? NetworkManager.LocalClient.PlayerObject : null;
+          if (lp2 != null && lp2.TryGetComponent(out PlayerCharacter pc2) && pc2.HasChosen && !(lp2.TryGetComponent(out WolfController wc2) && wc2.IsActiveWolf)) pigNight = 1f - d; }
+        ApplyPigNightFog();
+
         if (sun != null)
         {
             sun.color = Color.Lerp(Color.Lerp(nightSunColor, dayColor, d), sunsetSunColor, sunset * sunsetStrength);
@@ -469,6 +497,18 @@ public class DayNightCycle : NetworkBehaviour
             if (hasExposure) skyInstance.SetFloat("_Exposure", Mathf.Lerp(nightSkyExposure, daySkyExposure, d));
             if (hasSkyTint) skyInstance.SetColor("_SkyTint", Color.Lerp(Color.Lerp(nightSkyTint, daySkyTint, d), sunsetSkyTint, sunset * sunsetStrength));
         }
+    }
+
+    /// <summary>A Pig sees the night through a thick dark fog everywhere on the map (this screen only); everybody else keeps the scene's own fog.</summary>
+    private void ApplyPigNightFog()
+    {
+        if (pigNightFogEnd > 0f && pigNight > 0.01f)
+        {
+            RenderSettings.fog = true; RenderSettings.fogMode = FogMode.Linear; RenderSettings.fogColor = pigNightFogColor;
+            RenderSettings.fogStartDistance = Mathf.Lerp(150f, pigNightFogStart, pigNight);   // it closes in as the night falls
+            RenderSettings.fogEndDistance = Mathf.Lerp(300f, pigNightFogEnd, pigNight);
+        }
+        else { RenderSettings.fog = dayFog; RenderSettings.fogMode = dayFogMode; RenderSettings.fogColor = dayFogColor; RenderSettings.fogDensity = dayFogDensity; }
     }
 
     // ------------------------------------------------------------------ UI
@@ -494,7 +534,7 @@ public class DayNightCycle : NetworkBehaviour
         if (local == null || !local.TryGetComponent(out PlayerCharacter me) || !me.HasChosen) return;   // still on the selection screen
         int n = 0, chosen = 0, votes = 0;
         foreach (var pc in FindObjectsByType<PlayerCharacter>()) { n++; if (pc.HasChosen) { chosen++; if (pc.VotedStart) votes++; } }
-        float scale = Mathf.Clamp(Screen.height / 1080f, 1f, 2f);
+        float scale = UiScale.Value;
         GUI.depth = -30;
         float w = 460f * scale, h = (n < fullLobbyPlayers ? 150f : 90f) * scale;
         var box = new Rect((Screen.width - w) * 0.5f, Screen.height * 0.12f, w, h);
@@ -510,15 +550,17 @@ public class DayNightCycle : NetworkBehaviour
         }
         if (n >= fullLobbyPlayers) { GUI.Label(new Rect(box.x, box.y + 58f * scale, w, 28f * scale), "Starting...", style); return; }
         GUI.Label(new Rect(box.x, box.y + 58f * scale, w, 28f * scale), "Votes to start with " + n + " players: " + votes + " / " + n + "  (majority starts)", style);
-        if (GUI.Button(new Rect(box.x + 40f * scale, box.y + 92f * scale, w - 80f * scale, 40f * scale), me.VotedStart ? "CANCEL VOTE" : "VOTE: START WITH " + n + " PLAYERS"))
+        if (UiScale.Button(new Rect(box.x + 40f * scale, box.y + 92f * scale, w - 80f * scale, 40f * scale), me.VotedStart ? "CANCEL VOTE" : "VOTE: START WITH " + n + " PLAYERS"))
             me.SetStartVote(!me.VotedStart);
     }
+
+    private NetworkMenu menu; private OptionsMenu options;
 
     private void OnGUI()
     {
         DrawLobby();
         if (!IsReady) return;
-        float scale = Mathf.Clamp(Screen.height / 1080f, 1f, 2f);
+        float scale = UiScale.Value;
         GUI.depth = -30;
 
         bool day = Phase == CyclePhase.Day;
@@ -532,14 +574,18 @@ public class DayNightCycle : NetworkBehaviour
         timerStyle.fontSize = Mathf.RoundToInt(44f * hudScale * scale);
         phaseStyle.fontSize = Mathf.RoundToInt(22f * hudScale * scale);
 
+        if (menu == null) menu = FindAnyObjectByType<NetworkMenu>();
+        if (options == null && menu != null) options = menu.GetComponent<OptionsMenu>();
+        bool optionsOpen = (options != null && options.Visible) || IntroPopup.IsOpen, pauseOpen = menu != null && menu.PauseOpen;   // their titles are where the clock and the announcement are
+
         float y = Screen.height * timerScreenY;
-        DrawOutlined(new Rect(0f, y, Screen.width, 28f * hudScale * scale), day ? "DAY" : "NIGHT", phaseStyle, day ? new Color(1f, 0.9f, 0.4f) : new Color(0.6f, 0.7f, 1f));
-        DrawOutlined(new Rect(0f, y + 26f * hudScale * scale, Screen.width, 54f * hudScale * scale), Format(Remaining), timerStyle, Color.white);
+        if (!optionsOpen) DrawOutlined(new Rect(0f, y, Screen.width, 28f * hudScale * scale), day ? "DAY" : "NIGHT", phaseStyle, day ? new Color(1f, 0.9f, 0.4f) : new Color(0.6f, 0.7f, 1f));
+        if (!optionsOpen) DrawOutlined(new Rect(0f, y + 26f * hudScale * scale, Screen.width, 54f * hudScale * scale), Format(Remaining), timerStyle, Color.white);
 
         // Start-of-phase banner: "DAY 3" / "NIGHT 3" with a one-line reminder, fading out.
         if (PhaseIndex != bannerIndex) { bannerIndex = PhaseIndex; bannerUntil = Time.unscaledTime + bannerSeconds; }
         float left = bannerUntil - Time.unscaledTime;
-        if (left > 0f)
+        if (left > 0f && !optionsOpen && !pauseOpen)
         {
             float a = Mathf.Clamp01(left / 1f);   // fades during the last second
             var big = new GUIStyle(timerStyle) { fontSize = Mathf.RoundToInt(64f * scale) };
@@ -559,14 +605,54 @@ public class DayNightCycle : NetworkBehaviour
         if (local != null && local.TryGetComponent(out Inventory inv) && inv.Creative && cheatPanelShown && !buildingNow)
         {
             float w = 150f * scale, h = 34f * scale, x = 12f * scale, top = 78f * scale;
-            if (GUI.Button(new Rect(x, top, w, h), "SKIP DAY")) RequestSkip(true);
-            if (GUI.Button(new Rect(x, top + h + 6f * scale, w, h), "SKIP NIGHT")) RequestSkip(false);
-            if (day && GUI.Button(new Rect(x, top + 2f * (h + 6f * scale), w, h), "LAST 20 s")) RequestLastSeconds();
-            float y3 = top + 3f * (h + 6f * scale);
-            if (GUI.Button(new Rect(x, y3, w, h), "PERK CARDS")) RequestDevAction(0);
-            if (GUI.Button(new Rect(x, y3 + h + 6f * scale, w, h), "WOLF -50 HP")) RequestDevAction(1);
-            if (GUI.Button(new Rect(x, y3 + 2f * (h + 6f * scale), w, h), "STUN WOLF 1 s")) RequestDevAction(2);
+            if (UiScale.Button(new Rect(x, top, w, h), "SKIP DAY")) RequestSkip(true);
+            if (UiScale.Button(new Rect(x, top + h + 6f * scale, w, h), "SKIP NIGHT")) RequestSkip(false);
         }
+
+        // DEV MODE tools (key = or +, hidden: not in the controls list): the developer's own test buttons, in a second column
+        if (local != null && local.TryGetComponent(out Inventory devInv) && devInv.Dev && cheatPanelShown && !buildingNow)
+        {
+            float w = 150f * scale, h = 34f * scale, x = 12f * scale + 160f * scale, top = 78f * scale, step = h + 6f * scale;
+            var devLabel = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(15f * scale) };
+            devLabel.normal.textColor = new Color(1f, 0.35f, 0.3f); devLabel.hover.textColor = devLabel.active.textColor = devLabel.normal.textColor;
+            GUI.Label(new Rect(x, top - 24f * scale, 300f * scale, 22f * scale), "DEV MODE  (= to turn off)", devLabel);
+            int row = 0;
+            if (day && UiScale.Button(new Rect(x, top + step * row, w, h), "LAST 20 s")) RequestLastSeconds();
+            if (day) row++;
+            if (UiScale.Button(new Rect(x, top + step * row++, w, h), "PERK CARDS")) RequestDevAction(0);
+            if (UiScale.Button(new Rect(x, top + step * row++, w, h), "WOLF -50 HP")) RequestDevAction(1);
+            if (UiScale.Button(new Rect(x, top + step * row++, w, h), "PIGS -25 HP")) RequestDevAction(3);
+            if (UiScale.Button(new Rect(x, top + step * row++, w, h), "STUN WOLF 1 s")) RequestDevAction(2);
+            if (UiScale.Button(new Rect(x, top + step * row++, w, h), "KILL WOLF")) RequestDevAction(4);
+            if (day && UiScale.Button(new Rect(x, top + step * row++, w, h), "WOLF TO TREE")) RequestDevAction(5);
+            if (day && UiScale.Button(new Rect(x, top + step * row++, w, h), "WOLF TO FIRE")) RequestDevAction(6);
+            if (local.TryGetComponent(out FirstPersonController devPig) && devPig.enabled && UiScale.Button(new Rect(x, top + step * row++, w, h), devPig.DevAutoRun ? "PIG AUTO-RUN: ON" : "PIG AUTO-RUN: OFF")) devPig.DevAutoRun = !devPig.DevAutoRun;
+            if (local.TryGetComponent(out WolfAttack devWolf) && local.TryGetComponent(out WolfController devBody) && devBody.enabled && UiScale.Button(new Rect(x, top + step * row++, w, h), devWolf.DevAutoSlash ? "AUTO-SLASH: ON" : "AUTO-SLASH: OFF")) devWolf.DevAutoSlash = !devWolf.DevAutoSlash;
+        }
+    }
+
+    /// <summary>Tunnel vision for a Pig at night: the edges of the screen go dark (a soft radial picture made once, drawn behind the HUD).</summary>
+    public void DrawPigNightVignette()
+    {
+        if (!IsReady) return;
+        float strength = pigNightVignette * pigNight;
+        if (strength <= 0.01f) return;
+        if (vignetteTexture == null)
+        {
+            const int n = 128;
+            vignetteTexture = new Texture2D(n, n, TextureFormat.RGBA32, false) { hideFlags = HideFlags.DontSave, wrapMode = TextureWrapMode.Clamp };
+            for (int y = 0; y < n; y++) for (int x = 0; x < n; x++)
+            {
+                float dx = (x + 0.5f) / n * 2f - 1f, dy = (y + 0.5f) / n * 2f - 1f;
+                float r = Mathf.Sqrt(dx * dx + dy * dy) / 1.4142f;
+                vignetteTexture.SetPixel(x, y, new Color(0f, 0f, 0f, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.3f, 1f, r))));
+            }
+            vignetteTexture.Apply();
+        }
+        var previous = GUI.color;
+        GUI.color = new Color(1f, 1f, 1f, Mathf.Clamp01(strength));
+        GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), vignetteTexture, ScaleMode.StretchToFill, true);
+        GUI.color = previous;
     }
 
     private bool cheatPanelShown = true;   // F2 shows or hides the Creative Mode test buttons

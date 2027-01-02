@@ -28,7 +28,7 @@ public class AppleTrees : NetworkBehaviour
 
     [Header("Growth / colour (UNDEFINED IN THE DESIGN: placeholder times)")]
     [Tooltip("Seconds for an apple to go from small and green to full size and red.")]
-    [SerializeField] private float ripenSeconds = 180f;
+    [SerializeField] private float ripenSeconds = 108f;
     [Tooltip("Apples of one tree do not all start together: each starts up to this fraction of ripenSeconds late.")]
     [SerializeField, Range(0f, 1f)] private float startStagger = 0.25f;
     [Tooltip("After an apple falls, its branch stays empty this long, then grows a new green apple.")]
@@ -342,7 +342,7 @@ public class AppleTrees : NetworkBehaviour
         if (s.golden)   // a golden apple falls: it stays until the day ends (not counted in the normal limit or lifetime)
         {
             var gi = Instantiate(fallenApplePrefab, s.worldPosition, Quaternion.identity); var ga = gi.GetComponent<FallenApple>();
-            ga.ServerInit(slot, 1f, true); gi.GetComponent<NetworkObject>().Spawn(); goldenFallen.Add(ga);
+            ga.ServerInit(slot, 1f, true); gi.GetComponent<NetworkObject>().Spawn(true); goldenFallen.Add(ga);
             int g = slot - normalSlots; if (g >= 0 && g < goldenAt.Count) goldenAt[g] = 0d;
             return;
         }
@@ -350,7 +350,7 @@ public class AppleTrees : NetworkBehaviour
         var instance = Instantiate(fallenApplePrefab, s.worldPosition, Quaternion.identity);
         var apple = instance.GetComponent<FallenApple>();
         apple.ServerInit(slot, Ripeness(s, now));
-        instance.GetComponent<NetworkObject>().Spawn();
+        instance.GetComponent<NetworkObject>().Spawn(true);
         fallen.Add(apple);
     }
 

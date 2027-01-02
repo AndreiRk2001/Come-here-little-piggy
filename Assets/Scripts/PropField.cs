@@ -112,6 +112,11 @@ public class PropField : MonoBehaviour
     {
         EnsureGenerated();
         foreach (var f in footprints) { positions.Add(f.centre); radii.Add(f.radius / 1.6f); }
+        foreach (var spot in FindObjectsByType<IslandPortalSpot>())   // the portal may stand here one day, with room to walk in
+        {
+            var front = spot.transform.position + spot.transform.forward * 3.6f;
+            positions.Add(new Vector2(spot.transform.position.x, spot.transform.position.z)); radii.Add(2.3f); positions.Add(new Vector2(front.x, front.z)); radii.Add(1.3f);
+        }
     }
 
     // ------------------------------------------------------------------ generation

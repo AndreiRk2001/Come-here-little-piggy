@@ -207,6 +207,11 @@ public class CharacterModel : MonoBehaviour
         rig.toolStone.transform.SetParent(rig.armR, false); rig.toolStone.transform.localPosition = new Vector3(0f, -0.66f, 0.14f);
         Part(rig.toolStone.transform, "Stone", sphere, stoneMat, Vector3.zero, new Vector3(0.3f, 0.22f, 0.28f));
         rig.toolStone.SetActive(false);
+        // the stone shield in the right hand (only while it is raised); the arm points forward then, so its face is towards the Wolf
+        rig.toolShield = new GameObject("Shield") { hideFlags = HideFlags.DontSave };
+        rig.toolShield.transform.SetParent(rig.armR, false); rig.toolShield.transform.localPosition = new Vector3(-0.2f, -0.78f, 0f); rig.toolShield.transform.localRotation = Quaternion.LookRotation(Vector3.down, Vector3.forward);
+        created.AddRange(StoneShield.Build(rig.toolShield.transform, stoneMat, Tint(baseMaterial, new Color(0.66f, 0.68f, 0.73f))));
+        rig.toolShield.SetActive(false);
         // the wolf fur from the cave, worn as a cape on the back (only visible while it is worn)
         var furMat = Tint(baseMaterial, new Color(0.62f, 0.63f, 0.68f));
         rig.cape = new GameObject("FurCape") { hideFlags = HideFlags.DontSave }.transform;

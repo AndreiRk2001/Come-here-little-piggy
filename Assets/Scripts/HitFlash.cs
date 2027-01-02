@@ -2,7 +2,7 @@ using Unity.Netcode;
 using UnityEngine;
 
 /// <summary>
-/// Turns a Pig completely white for a moment whenever it loses health, whatever the damage source.
+/// Turns a Pig (and the Wolf: the Pigs must see that a stone hit it) completely white for a moment whenever it loses health, whatever the damage source.
 ///
 /// Why this is multiplayer-correct without any extra messages: health is a server-written NetworkVariable, so the
 /// server changing it (only when damage is really applied) is replicated to every client, and each copy of the
@@ -55,7 +55,6 @@ public class HitFlash : NetworkBehaviour
     {
         if (now >= previous) return;                       // only real damage: not the starting value, not healing
         if (previous - now < 5) return;                    // a slow drain (starving) does not flash white all the time
-        if (wolf != null && wolf.enabled) return;          // Pigs only
         Flash();
     }
 

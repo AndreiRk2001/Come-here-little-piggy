@@ -2,7 +2,7 @@ using Unity.Netcode;
 using UnityEngine;
 
 /// <summary>
-/// Lets each player pick a unique character (Wolf, Nif-Nif, Nuf-Nuf, Naf-Naf) when the
+/// Lets each player pick a unique character (the Wolf or one of the three Pigs, who are all the same) when the
 /// game starts, and tints the player body with that character's material.
 /// The server validates the choice so two players can never end up with the same one.
 /// Until a character is chosen the body is hidden and FirstPersonController keeps the player still.
@@ -55,7 +55,11 @@ public class PlayerCharacter : NetworkBehaviour
         selected.OnValueChanged -= OnSelectedChanged;
     }
 
-    private void OnSelectedChanged(int previous, int current) => ApplyLook();
+    private void OnSelectedChanged(int previous, int current)
+    {
+        ApplyLook();
+        if (IsServer && HasChosen && selected.Value < options.Length && TryGetComponent(out Health health)) health.ServerSetRole(options[selected.Value].usesWolfController);
+    }
 
     private void ApplyLook()
     {
@@ -79,7 +83,9 @@ public class PlayerCharacter : NetworkBehaviour
         {
             var bar = GetComponent<Hotbar>();
             if (chosen) { if (bar == null) bar = gameObject.AddComponent<Hotbar>(); bar.Configure(modelWolf); }
-            if (chosen && !modelWolf && GetComponent<SkillTreeUI>() == null) gameObject.AddComponent<SkillTreeUI>();   // Y opens the (placeholder) Pig skill tree
+            if (chosen && !modelWolf && GetComponent<SkillTreeUI>() == null) gameObject.AddComponent<SkillTreeUI>();   // Y opens the Pig skill tree
+            if (chosen && GetComponent<HitScreenFlash>() == null) gameObject.AddComponent<HitScreenFlash>();   // red screen edges and a shake when you are hit
+            if (chosen && !modelWolf && GetComponent<Thermometer>() == null) gameObject.AddComponent<Thermometer>();   // body temperature on a freezing night
         }
 
         // Exactly one controller runs per player. This happens on every copy (owner and remote), so remote
@@ -121,77 +127,52 @@ public class PlayerCharacter : NetworkBehaviour
 
     // ---------------------------------------------------------------- UI
 
+    private readonly MenuSheet sheet = new MenuSheet();
+    private Texture2D book;
+    private readonly BookOpening opening = new BookOpening();
+    [Tooltip("Choose-your-character screen: how long the cover of the story book takes to turn once it is clicked (seconds).")]
+    [SerializeField] private float bookOpenSeconds = 1.2f;
+    // the pictures in the book (Resources/MenuChoose, 1600 x 904): the Wolf on the left page, the Pigs on the right one. The Pigs are all the same in the game, so they have no names here.
+    private static readonly Vector2 BookSize = new Vector2(1600f, 904f);
+    private static readonly Rect WolfPicture = new Rect(232f, 322f, 466f, 336f), FirstPig = new Rect(827f, 322f, 196f, 336f);
+    private const float PigStep = 210f;
+
     private void OnGUI()
     {
         if (!IsSpawned || !IsOwner || HasChosen) return;
+        DrawChoice();
+    }
 
-        float sw = Screen.width, sh = Screen.height;
+    public override void OnDestroy() { sheet.Release(); base.OnDestroy(); }
 
-        // Dim background
-        GUI.color = new Color(0f, 0f, 0f, 0.65f);
-        GUI.DrawTexture(new Rect(0, 0, sw, sh), Texture2D.whiteTexture);
-        GUI.color = Color.white;
-
-        var title = new GUIStyle(GUI.skin.label)
-        {
-            fontSize = 34,
-            fontStyle = FontStyle.Bold,
-            alignment = TextAnchor.MiddleCenter
-        };
-        title.normal.textColor = Color.white; title.hover.textColor = title.active.textColor = title.normal.textColor;
-
-        var nameStyle = new GUIStyle(GUI.skin.label)
-        {
-            fontSize = 22,
-            alignment = TextAnchor.UpperCenter
-        };
-        nameStyle.normal.textColor = Color.white; nameStyle.hover.textColor = nameStyle.active.textColor = nameStyle.normal.textColor;
-
-        // two groups: the Wolf on its own on the left, the Pigs on the right under their own title
-        const float cube = 130f, gap = 40f;
-        int wolfCount = 0, pigCount = 0;
-        for (int i = 0; i < options.Length; i++) { if (options[i].usesWolfController) wolfCount++; else pigCount++; }
-        float wolfW = wolfCount * cube + Mathf.Max(0, wolfCount - 1) * gap, pigW = pigCount * cube + Mathf.Max(0, pigCount - 1) * gap;
-        float panelPad = 36f, between = 90f;
-        float totalW = wolfW + pigW + panelPad * 4f + between;
-        float left = (sw - totalW) * 0.5f, cubeY = sh * 0.5f - cube * 0.5f;
-        var wolfPanel = new Rect(left, cubeY - 100f, wolfW + panelPad * 2f, cube + 230f);
-        var pigPanel = new Rect(wolfPanel.xMax + between, cubeY - 100f, pigW + panelPad * 2f, cube + 230f);
-        GUI.color = new Color(0f, 0f, 0f, 0.35f); GUI.DrawTexture(wolfPanel, Texture2D.whiteTexture); GUI.DrawTexture(pigPanel, Texture2D.whiteTexture); GUI.color = Color.white;
-        GUI.Label(new Rect(0, cubeY - 190f, sw, 50f), "Choose your character", title);
-        var groupTitle = new GUIStyle(title) { fontSize = 28 };
-        GUI.Label(new Rect(wolfPanel.x, wolfPanel.y + 10f, wolfPanel.width, 44f), "THE WOLF", groupTitle);
-        GUI.Label(new Rect(pigPanel.x, pigPanel.y + 10f, pigPanel.width, 44f), "PIGS", groupTitle);
-
-        int wolfSlot = 0, pigSlot = 0;
+    /// <summary>"Choose your character": an open story book, every picture is a button. A picture that somebody else has is dark and says TAKEN.</summary>
+    private void DrawChoice()
+    {
+        if (book == null) book = Resources.Load<Texture2D>("MenuChoose");
+        sheet.Fit();
+        GUI.color = new Color(0f, 0f, 0f, 0.65f); GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), Texture2D.whiteTexture); GUI.color = Color.white;
+        if (!opening.Draw(sheet, book, FirstPig, bookOpenSeconds, IntroPopup.IsOpen)) return;   // the closed book first
+        sheet.Layer(book);
+        int pig = 0, wanted = -1, under = -1;
         for (int i = 0; i < options.Length; i++)
         {
-            bool isWolfOption = options[i].usesWolfController;
-            var panel = isWolfOption ? wolfPanel : pigPanel; int slot = isWolfOption ? wolfSlot++ : pigSlot++;
-            var rect = new Rect(panel.x + panelPad + slot * (cube + gap), cubeY, cube, cube);
-            bool taken = IsTaken(i);
-            bool hover = !taken && rect.Contains(Event.current.mousePosition);
-
-            Color tint = options[i].material != null ? options[i].material.color : Color.white;
-            if (taken) tint *= 0.3f;
-
-            // Hover outline
-            if (hover)
+            var from = PictureOf(i, ref pig); var middle = from.center;
+            if (IsTaken(i))
             {
-                GUI.color = Color.white;
-                GUI.DrawTexture(new Rect(rect.x - 5f, rect.y - 5f, rect.width + 10f, rect.height + 10f), Texture2D.whiteTexture);
+                GUI.color = new Color(0.08f, 0.04f, 0.03f, 0.72f); GUI.DrawTexture(sheet.Area(middle.x, middle.y, from.width, from.height), Texture2D.whiteTexture); GUI.color = Color.white;
+                GUI.Label(sheet.Area(middle.x, middle.y, from.width, 60f), "TAKEN", sheet.Style(34f, new Color(1f, 0.7f, 0.78f)));
             }
-
-            // The "cube"
-            GUI.color = new Color(tint.r, tint.g, tint.b, 1f);
-            GUI.DrawTexture(rect, Texture2D.whiteTexture);
-            GUI.color = Color.white;
-
-            string label = options[i].displayName + (taken ? "\nTaken" : "");
-            GUI.Label(new Rect(rect.x - gap * 0.5f, rect.yMax + 10f, rect.width + gap, 60f), label, nameStyle);
-
-            if (!taken && GUI.Button(rect, GUIContent.none, GUIStyle.none))
-                SelectCharacterRpc(i);
+            else if (!IntroPopup.IsOpen && sheet.Area(middle.x, middle.y, from.width, from.height).Contains(Event.current.mousePosition)) under = i;
         }
+        if (under < 0) return;
+        pig = 0;   // the one under the mouse is drawn last, so that it rises over its neighbours
+        for (int i = 0; i <= under; i++) { var from = PictureOf(i, ref pig); if (i == under && sheet.Note(book, BookSize, from, from.center.x, from.center.y, from.width, from.height)) wanted = i; }
+        if (wanted >= 0) SelectCharacterRpc(wanted);
+    }
+
+    private Rect PictureOf(int option, ref int pig)
+    {
+        if (options[option].usesWolfController) return WolfPicture;
+        var r = FirstPig; r.x += PigStep * pig++; return r;
     }
 }

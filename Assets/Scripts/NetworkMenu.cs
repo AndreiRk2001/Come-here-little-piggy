@@ -208,6 +208,75 @@ public class NetworkMenu : MonoBehaviour
             return;
         }
 
+        UiScale.Begin(out float sw, out float sh);
+        pauseWanted = false;
+        DrawSession(nm, x, y, w, h, sw, sh);
+        UiScale.End();
+        if (pauseWanted) DrawPause(nm);
+        else if (TryGetComponent(out OptionsMenu panel) && panel.Visible) pauseDrawnAt = Time.unscaledTime;   // back from Options: the signs are still hanging there
+    }
+
+    private SquirrelManager squirrels;
+    private bool WolfOfferOpen { get { if (squirrels == null) squirrels = FindAnyObjectByType<SquirrelManager>(); return squirrels != null && squirrels.LocalOfferOpen; } }   // the cards free the mouse too: that is not a pause
+    private bool pauseWanted;
+    /// <summary>The pause menu (Esc) is on the screen: the DAY / NIGHT announcement waits behind it.</summary>
+    public bool PauseOpen => pauseWanted;
+    private readonly MenuSheet pauseSheet = new MenuSheet();
+    private Texture2D pauseArt;
+    private static readonly Vector2 PauseArtSize = new Vector2(1344f, 904f);
+
+    private float pauseOpenedAt, pauseDrawnAt = -9f;
+    private const float FallSpeedUp = 5200f, SignGap = 130f, FirstSign = 185f, Folded = 30f;   // in units of the sheet
+
+    /// <summary>The pause menu (Esc): wooden signs on two ropes that drop from above like a rope ladder being let down. The lowest sign leads, each one stops at its
+    /// own place with a little jerk, and the whole ladder swings until it hangs still. The signs can be clicked as soon as they have all landed.</summary>
+    private void DrawPause(NetworkManager nm)
+    {
+        if (pauseArt == null) pauseArt = Resources.Load<Texture2D>("MenuPause");
+        float now = Time.unscaledTime;
+        if (now - pauseDrawnAt > 0.25f) pauseOpenedAt = now;   // it was not on the screen: let the ladder down again
+        pauseDrawnAt = now;
+        float t = now - pauseOpenedAt;
+        pauseSheet.Fit();
+        float top = pauseSheet.At(0f, 0f).y / pauseSheet.Scale;   // the empty strip above the sheet when the window is not 16:9: the ropes and the fall start at the top of the WINDOW
+        GUI.color = new Color(0f, 0f, 0f, 0.6f * Mathf.Clamp01(t / 0.2f)); GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), Texture2D.whiteTexture); GUI.color = Color.white;
+
+        var signs = nm.IsServer ? new[] { PausedSign, ResumeSign, OptionsSign, RestartSign, CloseSign } : new[] { PausedSign, ResumeSign, OptionsSign, DisconnectSign };   // restart: host only
+        int last = signs.Length - 1;
+        float Height(int i)
+        {
+            float place = FirstSign + SignGap * i, behind = Folded * (last - i), above = 120f + top;   // folded together above the screen at the start
+            float landed = Mathf.Sqrt(2f * (place + above + behind) / FallSpeedUp), since = t - landed;
+            return since < 0f ? -above - behind + 0.5f * FallSpeedUp * t * t : place - 16f * Mathf.Exp(-7f * since) * Mathf.Abs(Mathf.Sin(15f * since));
+        }
+        var saved = GUI.matrix;
+        GUIUtility.RotateAroundPivot(2.4f * Mathf.Exp(-2.6f * t) * Mathf.Sin(6.5f * t), pauseSheet.At(800f, -60f - top));
+        float end = Height(last);
+        const float RopePicture = 900f;   // a whole number of turns of the drawn rope, so that two pieces meet without a seam
+        float ropeTop = -40f - top;
+        foreach (float x in RopeX) for (float from = ropeTop; from < end; from += RopePicture)
+        {
+            float length = Mathf.Min(RopePicture, end - from);
+            pauseSheet.Piece(pauseArt, PauseArtSize, new Rect(1285f, 0f, 30f, length), pauseSheet.At(x, from + length * 0.5f));
+        }
+        int clicked = -1; bool ready = t > Mathf.Max(0.65f, Mathf.Sqrt(2f * (FirstSign + SignGap * last + 120f + top) / FallSpeedUp)), wasEnabled = GUI.enabled; GUI.enabled = wasEnabled && ready;
+        for (int i = 0; i <= last; i++) if (pauseSheet.Note(pauseArt, PauseArtSize, signs[i], 800f, Height(i), 480f, 112f, 1f, i > 0) && i > 0) clicked = i;
+        GUI.enabled = wasEnabled; GUI.matrix = saved;
+
+        if (clicked < 0) return;
+        if (signs[clicked] == ResumeSign) { Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false; }
+        else if (signs[clicked] == OptionsSign) { if (TryGetComponent(out OptionsMenu options)) options.Open(); }
+        else if (signs[clicked] == RestartSign) { var match = FindAnyObjectByType<MatchState>(); if (match != null) match.RequestRestart(); }   // a fresh match for everybody (no reconnecting)
+        else Disconnect();
+    }
+
+    private static readonly float[] RopeX = { 620f, 980f };
+    private static readonly Rect PausedSign = new Rect(0f, 0f, 620f, 180f), ResumeSign = new Rect(620f, 0f, 620f, 180f), OptionsSign = new Rect(0f, 180f, 620f, 180f), RestartSign = new Rect(620f, 180f, 620f, 180f),
+        CloseSign = new Rect(0f, 360f, 620f, 180f), DisconnectSign = new Rect(620f, 360f, 620f, 180f);
+
+    /// <summary>The corner text, whether the pause menu is up, and the way out of the character choice, in 1080p units.</summary>
+    private void DrawSession(NetworkManager nm, float x, float y, float w, float h, float sw, float sh)
+    {
         // ---- Shutting down: no buttons, so a second click can't do anything ----
         if (isDisconnecting || nm.ShutdownInProgress)
         {
@@ -237,32 +306,13 @@ public class NetworkMenu : MonoBehaviour
         bool matchOver = matchState != null && matchState.IsOver;     // the result screen has its own button
         var lobby = FindAnyObjectByType<DayNightCycle>();
         bool waitingLobby = lobby != null && lobby.IsSpawned && !lobby.MatchStarted;   // the lobby panel is up, not the pause menu
-        bool paused = chosen && !IntroPopup.IsOpen && Cursor.lockState != CursorLockMode.Locked && !buildMenuOpen && !SkillTreeUI.IsOpen && !dead && !matchOver && !waitingLobby;
+        bool paused = chosen && !IntroPopup.IsOpen && Cursor.lockState != CursorLockMode.Locked && !buildMenuOpen && !PigPerks.OfferOpen && !WolfOfferOpen && !dead && !matchOver && !waitingLobby;
         var optionsMenu = GetComponent<OptionsMenu>();
         bool optionsOpen = optionsMenu != null && optionsMenu.Visible;   // the Options panel draws itself instead of the pause box
 
         if (paused && !optionsOpen)
         {
-            // Pause menu (Esc)
-            float pw = 260f, ph = nm.IsServer ? 280f : 225f;
-            var box = new Rect((Screen.width - pw) * 0.5f, (Screen.height - ph) * 0.5f, pw, ph);
-            GUI.Box(box, "Paused");
-            if (GUI.Button(new Rect(box.x + 20f, box.y + 40f, pw - 40f, 40f), "Resume"))
-            {
-                Cursor.lockState = CursorLockMode.Locked;
-                Cursor.visible = false;
-            }
-            if (GUI.Button(new Rect(box.x + 20f, box.y + 95f, pw - 40f, 40f), "Options") && optionsMenu != null) optionsMenu.Open();
-            float by = box.y + 150f;
-            if (nm.IsServer)
-            {
-                // host only: start a fresh match for everybody (no reconnecting)
-                if (GUI.Button(new Rect(box.x + 20f, by, pw - 40f, 40f), "Restart match") && matchState != null)
-                    matchState.RequestRestart();
-                by += 55f;
-            }
-            if (GUI.Button(new Rect(box.x + 20f, by, pw - 40f, 40f), leaveLabel))
-                Disconnect();
+            pauseWanted = true;   // drawn by DrawPause, which has its own sheet
         }
         else if (!chosen)
         {

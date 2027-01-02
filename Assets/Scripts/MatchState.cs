@@ -40,6 +40,7 @@ public class MatchState : NetworkBehaviour
 
     public override void OnNetworkSpawn()
     {
+        if (NetworkManager != null && NetworkManager.GetComponent<RestartNotice>() == null) NetworkManager.gameObject.AddComponent<RestartNotice>();   // it must outlive the scene reload of a restart
         if (IsServer) { phase.Value = (byte)MatchPhase.Playing; winner.Value = (byte)MatchWinner.None; wolfDeathCause.Value = (byte)DeathCause.None; }
     }
 
@@ -67,7 +68,7 @@ public class MatchState : NetworkBehaviour
             var player = client.PlayerObject;
             if (player == null || !player.TryGetComponent(out PlayerCharacter character)) continue;
             if (!character.HasChosen) { unchosen++; continue; }
-            bool alive = player.TryGetComponent(out Health health) && health.IsAlive;
+            bool alive = player.TryGetComponent(out Health health) && (health.IsAlive || health.IsDown);   // a Pig that is down can still get up
             bool isWolf = player.TryGetComponent(out WolfController wolf) && wolf.IsActiveWolf;
             if (isWolf) { wolves++; if (alive) wolvesAlive++; else if (health != null) wolfCause = health.Cause; }
             else { pigs++; if (alive) pigsAlive++; }
@@ -154,7 +155,7 @@ public class MatchState : NetworkBehaviour
     {
         if (!IsOver) return;
         GUI.depth = -200;
-        float scale = Mathf.Clamp(Screen.height / 1080f, 1f, 2f);
+        float scale = UiScale.Value;
         bool wolfWon = Winner == MatchWinner.Wolf;
 
         var prev = GUI.color;
@@ -171,7 +172,9 @@ public class MatchState : NetworkBehaviour
         var wolfCause = (DeathCause)wolfDeathCause.Value;
         string sub = wolfWon ? "Every pig was eaten."
             : wolfCause == DeathCause.Hunger ? "The wolf starved."
+            : wolfCause == DeathCause.Trap ? "The wolf died in a trap."
             : wolfCause == DeathCause.Stones ? "The wolf was stoned to death."
+            : wolfCause == DeathCause.Scald ? "The wolf was boiled."
             : "The wolf is dead.";
         var rect = new Rect(0, Screen.height * 0.24f, Screen.width, 110f * scale);
         titleStyle.normal.textColor = new Color(0f, 0f, 0f, 0.9f); titleStyle.hover.textColor = titleStyle.normal.textColor;

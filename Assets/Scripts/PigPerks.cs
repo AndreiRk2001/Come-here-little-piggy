@@ -31,6 +31,7 @@ public class PigPerks : NetworkBehaviour
     private readonly Dictionary<ulong, Offer> offers = new Dictionary<ulong, Offer>();   // server
     private readonly int[] shown = { -1, -1, -1 }; private bool localOpen; private float shownAt; private bool cursorFreed;   // this screen
 
+    private DayNightCycle cycle;
     private void OnDisable() { Shader.SetGlobalFloat("_PigOfferOpen", 0f); }
 
     // ------------------------------------------------------------------ server
@@ -53,6 +54,10 @@ public class PigPerks : NetworkBehaviour
     {
         if (localOpen && !cursorFreed && Time.time - shownAt >= clickGuardSeconds) { cursorFreed = true; Cursor.lockState = CursorLockMode.None; Cursor.visible = true; }
         if (!IsServer || !IsSpawned) return;
+        if (cycle == null) cycle = GetComponent<DayNightCycle>();
+        if (cycle != null && cycle.IsReady)   // the skill tree: points and slow healing
+            foreach (var client in NetworkManager.ConnectedClientsList)
+                if (client.PlayerObject != null && client.PlayerObject.TryGetComponent(out FirstPersonController skilled)) skilled.ServerSkillTick(cycle.PhaseIndex);
         foreach (var kv in offers)
         {
             var o = kv.Value; if (o.open || o.pending <= 0 || Time.time < o.notBefore) continue;
@@ -98,7 +103,7 @@ public class PigPerks : NetworkBehaviour
     private void OnGUI()
     {
         if (!localOpen) return;
-        float scale = Mathf.Clamp(Screen.height / 1080f, 1f, 2f);
+        float scale = UiScale.Value;
         GUI.depth = -100;
         GUI.color = new Color(0f, 0f, 0f, 0.72f); GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture); GUI.color = Color.white;
         var title = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(34f * scale), alignment = TextAnchor.MiddleCenter };

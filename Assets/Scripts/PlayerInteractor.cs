@@ -22,7 +22,7 @@ public class PlayerInteractor : NetworkBehaviour
     private float nextDoorScan;
     private readonly System.Collections.Generic.List<BuildingPiece> doors = new System.Collections.Generic.List<BuildingPiece>();
 
-    private enum Kind : byte { None = 0, Repair = 1, Eat = 2, Destroy = 3, Prop = 4, Flower = 5 }
+    private enum Kind : byte { None = 0, Repair = 1, Eat = 2, Destroy = 3, Prop = 4, Flower = 5, Well = 6, Lift = 7 }
 
     [Header("Look")]
     [Tooltip("A building piece shows its health bar when you look at it from at most this far.")]
@@ -84,7 +84,7 @@ public class PlayerInteractor : NetworkBehaviour
     public float EatSeconds => eatSeconds;
     public float Progress => activeKind == Kind.None ? 0f : Mathf.Clamp01((Time.time - activeStart) / Duration(activeKind));
 
-    private float Duration(Kind k) => k == Kind.Repair ? repairSeconds : k == Kind.Destroy ? destroySeconds : k == Kind.Prop ? propSeconds : eatSeconds;
+    private float Duration(Kind k) => k == Kind.Repair ? repairSeconds : k == Kind.Destroy ? destroySeconds : k == Kind.Prop ? propSeconds : k == Kind.Lift ? (Pig() != null ? Pig().LiftSeconds : 5f) : k == Kind.Well ? (Pig() != null ? Pig().BucketFillSeconds : 2f) : eatSeconds;
 
     public Key DestroyKey => destroyKey;
 
@@ -93,7 +93,7 @@ public class PlayerInteractor : NetworkBehaviour
     private BushField bushField;
     private Hotbar hotbar;
     private PropField propField;
-    private int lookProp = -1;
+    private int lookProp = -1; private Well lookWell; private FirstPersonController lookDown; private FirstPersonController[] otherPigs = new FirstPersonController[0]; private float nextPigScan; private const float liftRange = 2.8f;
     private bool BuildSelected { get { if (hotbar == null) hotbar = GetComponent<Hotbar>(); return hotbar == null || hotbar.BuildSelected; } }
     private bool DemolishSelected { get { if (hotbar == null) hotbar = GetComponent<Hotbar>(); return hotbar != null && hotbar.DemolishSelected; } }
     private int lookBush = -1; private bool lookBushOccupied;
@@ -138,10 +138,12 @@ public class PlayerInteractor : NetworkBehaviour
     /// <summary>Half of a cost, rounded UP (4 -> 2, 6 -> 3, 5 -> 3, 1 -> 1, 0 -> 0).</summary>
     public static int HalfRoundedUp(int cost) => cost <= 0 ? 0 : (cost + 1) / 2;
 
-    public static void RepairCost(BuildingPiece piece, out int wood, out int stone, out int hay)
+    public void RepairCost(BuildingPiece piece, out int wood, out int stone, out int hay)
     {
         piece.ItemData.CostFor(piece.PieceMaterial, out int w0, out int s0, out int h0);
-        wood = HalfRoundedUp(w0); stone = HalfRoundedUp(s0); hay = HalfRoundedUp(h0);
+        float share = TryGetComponent(out FirstPersonController pig) ? pig.SkillRepairShare : 0.5f;   // half, less with the CHEAPER REPAIR skill
+        int Part(int cost) => cost <= 0 ? 0 : Mathf.Max(1, Mathf.CeilToInt(cost * share - 0.001f));
+        wood = Part(w0); stone = Part(s0); hay = Part(h0);
     }
 
     // ------------------------------------------------------------------ owner
@@ -155,7 +157,7 @@ public class PlayerInteractor : NetworkBehaviour
         // Only a Pig sees a piece's health bar and can repair, take down or eat: the Wolf gets no building information.
         bool canLook = CanAct && Cursor.lockState == CursorLockMode.Locked && !PlacingOrMenu;
         bool canAct = canLook;
-        lookPiece = null; lookFlower = -1; lookApple = null; lookDistance = 0f; lookBush = -1; lookBushOccupied = false; lookProp = -1;
+        lookPiece = null; lookFlower = -1; lookApple = null; lookDistance = 0f; lookBush = -1; lookBushOccupied = false; lookProp = -1; lookWell = null; lookDown = null;
         if (canLook && playerCamera != null)
         {
             var ray = playerCamera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
@@ -173,6 +175,7 @@ public class PlayerInteractor : NetworkBehaviour
             {
                 lookPiece = hit.collider.GetComponentInParent<BuildingPiece>();
                 lookApple = lookPiece == null ? hit.collider.GetComponentInParent<FallenApple>() : null;
+                lookWell = hit.collider.GetComponentInParent<Well>();
                 lookDistance = hit.distance;
                 if (lookPiece != null && lookPiece.ItemData == null) lookPiece = null;
                 if (lookApple != null && !lookApple.Landed) lookApple = null;
@@ -182,6 +185,19 @@ public class PlayerInteractor : NetworkBehaviour
                     if (propField == null) propField = FindAnyObjectByType<PropField>();
                     if (propField != null && propField.TryGetProp(hit.collider, out int foundProp) && !propField.IsRemoved(foundProp)) lookProp = foundProp;   // scenery under the crosshair
                 }
+            }
+        }
+
+        // a friend on the ground, close and more or less in front (a lying body has no collider)
+        if (canLook)
+        {
+            if (Time.time >= nextPigScan) { nextPigScan = Time.time + 0.4f; otherPigs = FindObjectsByType<FirstPersonController>(); }
+            float nearest = liftRange;
+            foreach (var p in otherPigs)
+            {
+                if (p == null || p.gameObject == gameObject || !p.IsDown || p.IsCarried) continue;
+                var to = p.transform.position - transform.position; if (Mathf.Abs(to.y) > 2f) continue; to.y = 0f;
+                if (to.magnitude < nearest && (to.magnitude < 1f || Vector3.Angle(transform.forward, to) < 60f)) { nearest = to.magnitude; lookDown = p; }
             }
         }
 
@@ -208,6 +224,19 @@ public class PlayerInteractor : NetworkBehaviour
                 float d = Vector3.Distance(doorRay.origin, door.transform.position);
                 if (lookPiece != null && lookDistance < d - 0.6f) continue;   // something nearer is in the way
                 lookPiece = door; lookDistance = d; break;
+            }
+        }
+
+        // a firepit counts when you look at its flames or its stones
+        if (canLook && playerCamera != null && (lookPiece == null || !lookPiece.HasDoor))
+        {
+            if (Time.time >= nextPitScan) { nextPitScan = Time.time + 0.5f; pits.Clear(); pits.AddRange(FindObjectsByType<Firepit>()); }
+            var pitRay = playerCamera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
+            foreach (var pit in pits)
+            {
+                if (pit == null || pit.Piece == null || !pit.Piece.IsSpawned || !pit.Looked(pitRay, pitRange, out float d) || (lookPiece != null && lookPiece != pit.Piece && lookDistance < d - 0.7f)) continue;
+                if (Physics.Raycast(pitRay, out var inWay, Mathf.Max(0f, d - 0.7f), ~0, QueryTriggerInteraction.Ignore) && inWay.collider.GetComponentInParent<BuildingPiece>() != pit.Piece) continue;
+                lookPiece = pit.Piece; lookDistance = d; lookApple = null; break;
             }
         }
 
@@ -239,6 +268,8 @@ public class PlayerInteractor : NetworkBehaviour
         bool canRepair = CanRepairTarget(lookPiece), canDestroy = demolishHammer && CanDestroyTarget(lookPiece), canEat = lookApple != null && lookDistance <= eatRange;
         bool canProp = demolishHammer && lookProp >= 0 && lookDistance <= destroyRange;
         bool canFlower = lookFlower >= 0 && lookFlowerDistance <= eatRange;
+        bool canLift = lookDown != null && Pig() != null && !Pig().CarriesBucket;
+        bool canWell = lookWell != null && lookDistance <= eatRange && Pig() != null && !Pig().CarriesBucket;
         ulong flowerId = canFlower ? (ulong)lookFlower : 0UL;
         ulong propId = canProp ? (ulong)lookProp : 0UL;
 
@@ -249,6 +280,8 @@ public class PlayerInteractor : NetworkBehaviour
                             : activeKind == Kind.Destroy ? canDestroy && destroyId == activeId
                             : activeKind == Kind.Prop ? canProp && propId == activeId
                             : activeKind == Kind.Flower ? canFlower && flowerId == activeId
+                            : activeKind == Kind.Lift ? canLift && lookDown.NetworkObjectId == activeId
+                            : activeKind == Kind.Well ? canWell && (ulong)lookWell.Number == activeId
                             : canEat && eatId == activeId;
             // cancel: released the key, looked away / at something else, moved out of range, target gone, died...
             if (!canAct || !held || !stillThere)
@@ -268,12 +301,22 @@ public class PlayerInteractor : NetworkBehaviour
         if (canRepair && rPressed && !needRelease && Time.time >= nextRepairAt && Affordable(lookPiece)) Begin(Kind.Repair, repairId);
         else if (canDestroy && kPressed && !needRelease) Begin(Kind.Destroy, destroyId);
         else if (canProp && kPressed && !needRelease) Begin(Kind.Prop, propId);
+        else if (canLift && ePressed && !needRelease) Begin(Kind.Lift, lookDown.NetworkObjectId);   // hold E: lift a friend
         else if (cave != null && caveNearby != 0 && ePressed && !needRelease) { needRelease = true; cave.RequestTake(caveNearby); }   // E next to the fur or the pickaxe in the cave
         else if (lookPiece != null && lookPiece.HasDoor && lookDistance <= doorRange && ePressed && !needRelease) { needRelease = true; lookPiece.RequestToggleDoor(); }   // E at a door: open or close it
+        else if (canWell && ePressed && !needRelease) Begin(Kind.Well, (ulong)lookWell.Number);   // hold E at a well: a bucket of water
+        else if (LookingAtPit && lookPiece.PotAction(Pig()) != 0 && ePressed && !needRelease) { needRelease = true; lookPiece.RequestPot(); }   // E at the cauldron: water in, or boiling water out
+        else if (LookingAtPit && ePressed && !needRelease) { needRelease = true; lookPiece.RequestTendFire(); }   // E at a firepit: light it or add wood
+        else if (LookingAtPile && ePressed && !needRelease) { needRelease = true; if (Pig() != null && FirstPersonController.PigIn(lookPiece) == null) Pig().RequestHide(lookPiece); }   // E at a hay pile: get in
         else if (lookBush >= 0 && !lookBushOccupied && ePressed && !needRelease) { needRelease = true; if (Pig() != null) Pig().RequestHide(lookBush); }   // E at a bush: hide
         else if (canFlower && ePressed && !needRelease) Begin(Kind.Flower, flowerId);
         else if (canEat && ePressed && !needRelease) Begin(Kind.Eat, eatId);
     }
+
+    private readonly System.Collections.Generic.List<Firepit> pits = new System.Collections.Generic.List<Firepit>(); private float nextPitScan; private const float pitRange = 4.2f;
+    private Inventory pitInventory; private Inventory inventoryForPit { get { if (pitInventory == null) pitInventory = GetComponent<Inventory>(); return pitInventory; } }
+    private bool LookingAtPile => lookPiece != null && lookPiece.Kind == BuildCatalog.PieceKind.HayPile && !lookPiece.Collapsing && lookDistance <= 3.5f;
+    private bool LookingAtPit => lookPiece != null && lookPiece.IsFirepit && lookDistance <= pitRange;
 
     /// <summary>One of my own pieces, close enough (no time limit: the demolition hammer works on it whenever you like).</summary>
     private bool CanDestroyTarget(BuildingPiece piece) =>
@@ -321,7 +364,13 @@ public class PlayerInteractor : NetworkBehaviour
             if (!CanAct || ff == null || !ff.ServerFind((int)id, out Vector3 fpos)) return false;
             return Vector3.Distance(transform.position + Vector3.up * 0.8f, fpos) <= eatRange + serverRangeTolerance + 1f;
         }
+        if (kind == Kind.Well)   // a well is an ordinary scene object with a number
+        {
+            var well = CanAct ? Well.Find((int)id) : null;
+            return well != null && Pig() != null && !Pig().CarriesBucket && Vector3.Distance(transform.position, well.transform.position + Vector3.up * 0.8f) <= eatRange + serverRangeTolerance + 1f;
+        }
         if (!CanAct || !ServerFindTarget(id, out var obj)) return false;
+        if (kind == Kind.Lift) return obj.TryGetComponent(out FirstPersonController friend) && friend.gameObject != gameObject && friend.IsDown && !friend.IsCarried && !Pig().CarriesBucket && Vector3.Distance(friend.transform.position, transform.position) <= liftRange + serverRangeTolerance;
         if (kind == Kind.Repair)
         {
             if (!obj.TryGetComponent(out BuildingPiece piece)) return false;
@@ -351,7 +400,7 @@ public class PlayerInteractor : NetworkBehaviour
     [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
     private void BeginRpc(byte kind, ulong id)
     {
-        if (ServerValidate((Kind)kind, id)) { serverKind = (Kind)kind; serverId = id; serverStart = Time.time; }
+        if (ServerValidate((Kind)kind, id)) { serverKind = (Kind)kind; serverId = id; serverStart = Time.time; if (serverKind == Kind.Lift && ServerFindTarget(id, out var lifted)) lifted.GetComponent<FirstPersonController>().ServerHoldStill(Duration(Kind.Lift) + 0.6f); }
         else serverKind = Kind.None;
     }
 
@@ -370,7 +419,9 @@ public class PlayerInteractor : NetworkBehaviour
         if (k == Kind.Prop) { var removed = FindAnyObjectByType<DemolishedProps>(); if (removed != null) removed.ServerRemove((int)id); return; }
         if (k == Kind.Repair && Time.time < serverNextRepairAt - 0.3f) return;   // the cooldown is checked here too (a small tolerance for the network)
         if (k == Kind.Flower) { var ff = FindAnyObjectByType<HealingFlowers>(); if (ff != null && TryGetComponent(out Health eaterHealth)) ff.ServerEat((int)id, eaterHealth); return; }
+        if (k == Kind.Well) { Pig().ServerGiveBucket(FirstPersonController.BucketKind.Water); return; }
         ServerFindTarget(id, out var obj);
+        if (k == Kind.Lift) { obj.GetComponent<FirstPersonController>().ServerStandUp(); return; }
         if (k == Kind.Repair) { if (ServerRepair(obj.GetComponent<BuildingPiece>())) serverNextRepairAt = Time.time + RepairCooldown; }
         else if (k == Kind.Destroy) obj.GetComponent<BuildingPiece>().ServerRemove();   // no refund, then whatever rested on it falls
         else ServerEat(obj.GetComponent<FallenApple>());
@@ -403,7 +454,7 @@ public class PlayerInteractor : NetworkBehaviour
     {
         if (LobbyHud.Waiting) return;
         if (!IsSpawned || !IsOwner || !CanSee || Cursor.lockState != CursorLockMode.Locked || PlacingOrMenu) return;
-        float scale = Mathf.Clamp(Screen.height / 1080f, 0.6f, 2f);
+        float scale = UiScale.Value;
         float cx = Screen.width * 0.5f, cy = Screen.height * 0.5f;
 
         if (activeKind != Kind.None) DrawRing(cx, cy, Progress);
@@ -423,12 +474,28 @@ public class PlayerInteractor : NetworkBehaviour
             if (!ok) color = new Color(1f, 0.45f, 0.45f);
         }
         else if (DemolishSelected && lookProp >= 0 && lookDistance <= destroyRange) prompt = "HOLD LEFT MOUSE TO DEMOLISH  (" + (propField != null ? propField.NameOf(lookProp) : "scenery") + ")";
-        else if (caveNearby == 1) prompt = cave.FurAvailable ? "PRESS E TO TAKE THE WOLF FUR  (hides you from the Wolf for a minute)" : "THE FUR WAS TAKEN TODAY";
+        else if (lookDown != null) { bool full = Pig() != null && Pig().CarriesBucket; prompt = full ? "YOUR HANDS ARE FULL" : "HOLD E TO LIFT YOUR FRIEND"; if (full) color = new Color(1f, 0.85f, 0.4f); }
+        else if (lookWell != null && lookDistance <= eatRange) { bool full = Pig() != null && Pig().CarriesBucket; prompt = full ? "YOU ALREADY CARRY A BUCKET" : "HOLD E TO FILL A BUCKET"; if (full) color = new Color(1f, 0.85f, 0.4f); }
+        else if (caveNearby == 1) prompt = cave.FurAvailable ? "PRESS E TO TAKE THE WOLF FUR  (then press 4 to wear it: hides you from the Wolf for a minute)" : "THE FUR WAS TAKEN TODAY";
         else if (caveNearby == 2) prompt = cave.PickaxeAvailable ? "PRESS E TO TAKE THE PICKAXE  (stone gathers faster)" : "THE PICKAXE IS GONE";
         else if (lookPiece != null && lookPiece.HasDoor && lookDistance <= doorRange) prompt = lookPiece.DoorIsOpen ? "PRESS E TO CLOSE THE DOOR" : "PRESS E TO OPEN THE DOOR";
         else if (lookFlower >= 0 && lookFlowerDistance <= eatRange) prompt = "HOLD E TO EAT THE FLOWER  (heals " + (flowerField != null ? flowerField.HealPerFlower : 10) + " HP, " + (flowerField != null ? flowerField.HealPerSecond : 1f).ToString("0.#") + " per second)";
         else if (lookBush >= 0) { prompt = lookBushOccupied ? "BUSH OCCUPIED" : "PRESS E TO HIDE"; if (lookBushOccupied) color = new Color(1f, 0.45f, 0.45f); }
         else if (lookApple != null && lookDistance <= eatRange) prompt = (lookApple.Golden ? "HOLD E TO EAT THE GOLDEN APPLE  (an augment for the rest of the game)" : "HOLD E TO EAT");
+        if (CanAct && LookingAtPile)
+        {
+            bool taken = FirstPersonController.PigIn(lookPiece) != null; if (taken && prompt == null) color = new Color(1f, 0.45f, 0.45f);
+            prompt = (taken ? "HAY PILE OCCUPIED" : "PRESS E TO HIDE") + (prompt == null ? "" : "\n" + prompt);
+        }
+        if (CanAct && LookingAtPit)
+        {
+            int what = lookPiece.FireAction, left = Mathf.CeilToInt(lookPiece.FireFuel); bool wood = inventoryForPit != null && inventoryForPit.CanAfford(lookPiece.FireWood, 0, 0);
+            string state = lookPiece.FireLit ? "burns for " + left + " s" : left > 0 ? "out, wood for " + left + " s" : "out, no wood";
+            string pit = what == 0 ? "PRESS E TO LIGHT THE FIRE  (" + state + ")" : what == 2 ? "THE FIRE HAS ENOUGH WOOD  (" + state + ")" : wood ? "PRESS E TO ADD WOOD " + lookPiece.FireWood + "  (" + state + ")" : "NOT ENOUGH WOOD FOR THE FIRE  (" + state + ")";
+            if (what == 1 && !wood) color = new Color(1f, 0.45f, 0.45f);
+            if (lookPiece.IsCauldron) { pit = lookPiece.PotAction(Pig()) != 0 ? lookPiece.PotText(Pig()) : lookPiece.PotText(Pig()) + "\n" + pit; if (lookPiece.PotAction(Pig()) != 0) color = Color.white; }
+            prompt = prompt == null ? pit : pit + "\n" + prompt;
+        }
         if (CanAct && DemolishSelected && CanDestroyTarget(lookPiece))
         {
             // the undo prompt goes below the repair prompt when both apply
@@ -441,7 +508,7 @@ public class PlayerInteractor : NetworkBehaviour
             if (promptStyle == null) promptStyle = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.UpperCenter, fontStyle = FontStyle.Bold };
             promptStyle.fontSize = Mathf.RoundToInt(20f * scale);
             float promptOffset = lookPiece != null && lookDistance <= healthBarDistance && lookPiece.ItemData != null ? 98f : 34f;   // below the health bar when there is one
-            var r = new Rect(cx - 300f, cy + promptOffset * scale, 600f, 64f * scale);
+            var r = new Rect(cx - 450f * scale, cy + promptOffset * scale, 900f * scale, 90f * scale);
             promptStyle.normal.textColor = new Color(0f, 0f, 0f, 0.8f); promptStyle.hover.textColor = promptStyle.normal.textColor;
             GUI.Label(new Rect(r.x + 1.5f, r.y + 1.5f, r.width, r.height), prompt, promptStyle);
             promptStyle.normal.textColor = color; promptStyle.hover.textColor = promptStyle.normal.textColor;
@@ -519,7 +586,7 @@ public class PlayerInteractor : NetworkBehaviour
     private static void DrawRing(float cx, float cy, float progress)
     {
         const int segments = 96;
-        float scale = Mathf.Clamp(Screen.height / 1080f, 0.6f, 2f);
+        float scale = UiScale.Value;
         float radius = 24f * scale, len = 7f * scale, thick = 3f * scale;
         int filled = Mathf.RoundToInt(segments * progress);
         var matrix = GUI.matrix;

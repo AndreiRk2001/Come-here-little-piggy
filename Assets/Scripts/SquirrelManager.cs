@@ -59,21 +59,23 @@ public class SquirrelManager : NetworkBehaviour
     public float PerkJumpMultiplier => 1f + permJump.Value + (IsNight ? nightJump.Value : 0f);
 
     [Header("Per day")]
-    [Tooltip("Only this many squirrels per day offer perk cards; the others only heal the Wolf.")]
+    [Tooltip("The Wolf may CHOOSE this many perk cards per day (GIVE UP uses nothing); after that squirrels only heal it.")]
     [SerializeField] private int maxPerkOffersPerDay = 3;
     [Tooltip("Hit points the Wolf gets back for every squirrel it eats.")]
-    [SerializeField] private int healPerSquirrel = 1;
-    private int perkOffersToday;
-    /// <summary>Perk offers still available today (for the buffs panel).</summary>
-    public int PerkOffersLeftToday => Mathf.Max(0, maxPerkOffersPerDay - perkOffersToday);
+    [SerializeField] private int healPerSquirrel = 5;
+    private readonly NetworkVariable<int> perkOffersToday = new NetworkVariable<int>(0);   // cards CHOSEN today; on every screen: the buffs panel of a Wolf that is not the host shows it too
+    /// <summary>Perk cards chosen today (for the buffs panel).</summary>
+    public int PerksChosenToday => perkOffersToday.Value;
+    public int PerkOffersPerDay => maxPerkOffersPerDay;
+    public int HealPerSquirrel => healPerSquirrel;
     public float PermDamage => permDamage.Value;
     public float PermSpeed => permSpeed.Value;
     public float PermJump => permJump.Value;
     public float NightDamage => nightDamage.Value;
     public float NightSprint => nightSprint.Value;
     public float NightJump => nightJump.Value;
-    private int pendingOffers, offerA, offerB, offerC;
-    private bool offerOpen;
+    private int pendingOffers, pendingDevOffers, offerA, offerB, offerC;
+    private bool offerOpen, offerIsDev;
     private readonly int[] shown = new int[3];
     [Tooltip("The cards appear this long after the slash hit the squirrel (it flashes white and disappears first).")]
     [SerializeField] private float offerAfterHitSeconds = 0.5f;
@@ -91,8 +93,7 @@ public class SquirrelManager : NetworkBehaviour
 
     public override void OnNetworkSpawn()
     {
-        if (IsServer) stacks.Value = 0;
-        perkOffersToday = 0;
+        if (IsServer) { stacks.Value = 0; perkOffersToday.Value = 0; }
         nextSpawn = Time.time + 2f;
     }
 
@@ -110,11 +111,11 @@ public class SquirrelManager : NetworkBehaviour
         // the buff ends when a night ends: i.e. as soon as a new day begins
         if (cycle != null && cycle.IsReady && cycle.PhaseIndex != lastPhaseIndex)
         {
-            if (lastPhaseIndex >= 0 && cycle.Phase == CyclePhase.Day) { stacks.Value = 0; nightDamage.Value = 0f; nightSprint.Value = 0f; nightJump.Value = 0f; perkOffersToday = 0; }   // the "next night" perks end with that night
+            if (lastPhaseIndex >= 0 && cycle.Phase == CyclePhase.Day) { stacks.Value = 0; nightDamage.Value = 0f; nightSprint.Value = 0f; nightJump.Value = 0f; perkOffersToday.Value = 0; }   // the "next night" perks end with that night
             lastPhaseIndex = cycle.PhaseIndex;
         }
 
-        if (pendingOffers > 0 && !offerOpen) ServerTryOffer();
+        if (pendingOffers + pendingDevOffers > 0 && !offerOpen) ServerTryOffer();
         alive.RemoveAll(s => s == null || !s.IsSpawned);
         bool squirrelTime = cycle == null || !cycle.IsReady || (cycle.Phase == CyclePhase.Day && cycle.Remaining > vanishBeforeNightSeconds);
         if (!squirrelTime)
@@ -146,7 +147,7 @@ public class SquirrelManager : NetworkBehaviour
             if (!ground) continue;
             if (!FreeOfObstacles(p)) continue;
             var go = Instantiate(squirrelPrefab, p, Quaternion.Euler(0f, Random.Range(0f, 360f), 0f));
-            go.GetComponent<NetworkObject>().Spawn();
+            go.GetComponent<NetworkObject>().Spawn(true);
             alive.Add(go.GetComponent<Squirrel>());
             return;
         }
@@ -167,12 +168,15 @@ public class SquirrelManager : NetworkBehaviour
         if (squirrel != null && squirrel.IsSpawned) squirrel.ServerCatch(0.35f);   // it flashes white on every screen, then goes
         stacks.Value = Mathf.Min(maxStacks, stacks.Value + 1);
         HealWolf(healPerSquirrel);   // every squirrel heals the Wolf a little
-        if (perkOffersToday < maxPerkOffersPerDay)   // only the first squirrels of the day offer perk cards
+        if (perkOffersToday.Value + pendingOffers < maxPerkOffersPerDay)   // as long as the Wolf has not chosen its cards of the day
         {
-            perkOffersToday++; pendingOffers++;
+            pendingOffers++;
             offerNotBefore = Time.time + offerAfterHitSeconds;   // the cards come a moment after the hit, once the squirrel has flashed and gone
         }
     }
+
+    /// <summary>Server only, the dev button PERK CARDS: an extra offer that does not use up one of the day.</summary>
+    public void ServerDevOffer() { if (IsServer) pendingDevOffers++; }
 
     private void HealWolf(int amount)
     {
@@ -185,7 +189,8 @@ public class SquirrelManager : NetworkBehaviour
 
     private void ServerTryOffer()
     {
-        if (offerOpen || pendingOffers <= 0 || Time.time < offerNotBefore) return;
+        if (offerOpen || pendingOffers + pendingDevOffers <= 0 || Time.time < offerNotBefore) return;
+        offerIsDev = pendingOffers <= 0;
         var pool = new System.Collections.Generic.List<int>();
         for (int i = 0; i < Perks.Length; i++) if (!Perks[i].rare) pool.Add(i);   // the rare card is not in the normal pool
         int Take() { int k = Random.Range(0, pool.Count); int v = pool[k]; pool.RemoveAt(k); return v; }
@@ -209,9 +214,11 @@ public class SquirrelManager : NetworkBehaviour
             case 5: nightJump.Value += 0.40f; break;
             case 6: doubleJump.Value = true; break;
         }
-        offerOpen = false; pendingOffers = Mathf.Max(0, pendingOffers - 1);
+        offerOpen = false;
+        if (offerIsDev) pendingDevOffers = Mathf.Max(0, pendingDevOffers - 1);
+        else { pendingOffers = Mathf.Max(0, pendingOffers - 1); if (id >= 0) perkOffersToday.Value++; }   // only a chosen card counts, giving up leaves the number as it was
+        offerNotBefore = Time.time + offerAfterHitSeconds;   // two squirrels at once: the next cards come after a pause, so a double click on GIVE UP does not throw them away too
         CloseOfferRpc();
-        ServerTryOffer();
     }
 
     private bool IsLocalWolf()
@@ -248,7 +255,7 @@ public class SquirrelManager : NetworkBehaviour
 
     private void DrawOffer()
     {
-        float scale = Mathf.Clamp(Screen.height / 1080f, 1f, 2f);
+        float scale = UiScale.Value;
         GUI.depth = -100;   // above everything else
         GUI.color = new Color(0f, 0f, 0f, 0.72f); GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture); GUI.color = Color.white;
         var title = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(34f * scale), alignment = TextAnchor.MiddleCenter };
@@ -285,7 +292,7 @@ public class SquirrelManager : NetworkBehaviour
             }
         }
 
-        // GIVE UP: close the window without choosing anything (the offer is used up)
+        // GIVE UP: close the window without choosing anything (it does not count: the next squirrel offers cards again)
         var giveUp = new Rect((Screen.width - 240f * scale) * 0.5f, y0 + h + 26f * scale, 240f * scale, 50f * scale);
         bool overGiveUp = inputReady && giveUp.Contains(Event.current.mousePosition);
         GUI.color = overGiveUp ? new Color(0.45f, 0.2f, 0.2f, 0.97f) : new Color(0.25f, 0.14f, 0.14f, 0.97f); GUI.DrawTexture(giveUp, Texture2D.whiteTexture); GUI.color = Color.white;

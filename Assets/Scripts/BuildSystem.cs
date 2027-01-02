@@ -3,7 +3,7 @@ using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
-public enum PlaceResult { Ok, NoSupport, TooHigh, Obstructed, InvalidGround, NotBuildable, OutsidePlain }
+public enum PlaceResult { Ok, NoSupport, TooHigh, Obstructed, InvalidGround, NotBuildable, OutsidePlain, NeedsSkill, TooMany, OnlyOne }
 
 /// <summary>
 /// Modular building for Pig players: a build menu (B), a green/red ghost preview, rotation, optional snapping, and
@@ -15,10 +15,10 @@ public enum PlaceResult { Ok, NoSupport, TooHigh, Obstructed, InvalidGround, Not
 ///    server runs it again on every request, so switching snapping off can never allow a floating or unsupported piece.
 ///    The piece's height always comes from what supports it (ground, foundation top, wall top), never from the player.
 ///
-/// Rules: Foundation on flat valid ground. Wall on top of a Foundation (level 1) or a Wall (next level), up to
-/// maxWallLevels. Roof on top of Walls. Nothing may overlap trees, rocks, resources, players or other structures.
+/// Rules: Foundation on flat valid ground. Wall on top of a Foundation (level 1), a Wall or a Roof used as a floor (next level),
+/// up to maxWallLevels. Roof on top of Walls, or next to a Roof that rests on a Wall. Nothing may overlap trees, rocks, resources, players or other structures.
 /// </summary>
-public class BuildSystem : NetworkBehaviour
+public partial class BuildSystem : NetworkBehaviour
 {
     [Header("Content")]
     [SerializeField] private BuildCatalog catalog;
@@ -58,6 +58,9 @@ public class BuildSystem : NetworkBehaviour
     [Tooltip("A new Roof is refused if another Roof's centre is closer than this (same place). Roofs on neighbouring cells are 3 m apart.")]
     [SerializeField] private float roofSamePlaceDistance = 2f;
 
+    [Tooltip("Snapping of walls and roofs: how much one metre of height counts against one metre sideways (higher = the storey you look at matters more).")]
+    [SerializeField] private float storeyWeight = 0.4f;
+
     [Header("Placement")]
     [Tooltip("How far in front of the player a structure can be placed.")]
     [SerializeField] private float maxPlaceDistance = 7f;
@@ -84,7 +87,8 @@ public class BuildSystem : NetworkBehaviour
     private float ghostYaw;
     private bool snapping;
     private GameObject ghost;
-    private Material ghostGreen, ghostRed;
+    private Material ghostGreen, ghostRed, ghostDepth; private Material[] greenTones, redTones;   // the ghost has the shape of the finished piece: one tone per colour
+    private PieceLook ghostLook; private BuildCatalog.PartMaterial ghostMadeOf; private bool ghostPaintedValid;
     private bool ghostValid;
     private string ghostReason = "";
     private Vector3 ghostPosition;
@@ -94,8 +98,9 @@ public class BuildSystem : NetworkBehaviour
     private float messageUntil;
     private bool wasMenuKey, wasRotate, wasRotateBack, wasSnap, wasLmb, wasRmb;
     private bool wasTabLeft, wasTabRight;
-    private static readonly BuildCatalog.PartMaterial[] tabOrder = { BuildCatalog.PartMaterial.Hay, BuildCatalog.PartMaterial.Wood, BuildCatalog.PartMaterial.Stone };
-    private int tab = 1;   // 0 hay, 1 wood, 2 stone
+    private static readonly BuildCatalog.PartMaterial[] tabOrder = { BuildCatalog.PartMaterial.Hay, BuildCatalog.PartMaterial.Wood, BuildCatalog.PartMaterial.Stone, BuildCatalog.PartMaterial.Wood };
+    private int tab = 1;   // 0 hay, 1 wood, 2 stone, 3 others (things that are not made of one chosen material; they count as wood)
+    private const int OthersTab = 3;
     private ForestZone forestZone;
     public BuildCatalog.PartMaterial SelectedMaterial => tabOrder[tab];
 
@@ -119,7 +124,7 @@ public class BuildSystem : NetworkBehaviour
 
     /// <summary>Only Pigs build: not the Wolf, not a dead player, not someone still choosing a character.</summary>
     public bool CanBuild =>
-        character != null && character.HasChosen && (wolf == null || !wolf.enabled) && (health == null || health.IsAlive) && !(TryGetComponent(out FirstPersonController pig) && pig.IsHiding);
+        character != null && character.HasChosen && (wolf == null || !wolf.enabled) && (health == null || health.IsAlive) && !(TryGetComponent(out FirstPersonController pig) && (pig.IsHiding || pig.CarriesBucket));
 
     private void Awake()
     {
@@ -143,6 +148,10 @@ public class BuildSystem : NetworkBehaviour
     {
         if (ghostGreen != null) Destroy(ghostGreen);
         if (ghostRed != null) Destroy(ghostRed);
+        if (ghostDepth != null) Destroy(ghostDepth);
+        if (greenTones != null) foreach (var m in greenTones) if (m != null) Destroy(m);
+        if (redTones != null) foreach (var m in redTones) if (m != null) Destroy(m);
+        menuSheet.Release();
         base.OnDestroy(); // NetworkBehaviour's own cleanup must still run
     }
 
@@ -190,7 +199,11 @@ public class BuildSystem : NetworkBehaviour
         bool tabLeftPressed = tabLeftHeld && !wasTabLeft, tabRightPressed = tabRightHeld && !wasTabRight;
         wasTabLeft = tabLeftHeld; wasTabRight = tabRightHeld;
         if ((menuOpen || selected >= 0) && (tabLeftPressed || tabRightPressed))
-            tab = (tab + (tabRightPressed ? 1 : 2)) % 3;
+            
+        {
+            if (selected >= 0) { if (tab != OthersTab) tab = (tab + (tabRightPressed ? 1 : 2)) % 3; }   // placing: only the material of the same piece changes
+            else tab = (tab + (tabRightPressed ? 1 : 3)) % 4;
+        }
 
         if (snapPressed) { snapping = !snapping; Say("SNAPPING: " + (snapping ? "ON" : "OFF")); }
 
@@ -256,12 +269,26 @@ public class BuildSystem : NetworkBehaviour
         if (ghostRed == null) ghostRed = MakeGhostMaterial(new Color(1f, 0.2f, 0.2f, 0.45f));
         ghost = new GameObject("BuildGhost") { hideFlags = HideFlags.DontSave };
         catalog.Build(catalog.items[index], ghost.transform, false, ghostGreen);
+        if (greenTones == null)
+        {
+            ghostDepth = MakeGhostMaterial(Color.clear); ghostDepth.SetFloat("_ZWrite", 1f);   // invisible, drawn before the tones
+            greenTones = Tones(new Color(0.2f, 1f, 0.3f, 0.5f)); redTones = Tones(new Color(1f, 0.2f, 0.2f, 0.5f));
+        }
+        ghostMadeOf = SelectedMaterial; ghostLook = PieceLook.Add(ghost, catalog, catalog.items[index], SelectedMaterial, null, null); ghostPaintedValid = true;
+        if (ghostLook != null) ghostLook.PaintGhost(ghostDepth, greenTones);
     }
 
     private void DestroyGhost()
     {
         if (ghost != null) Destroy(ghost);
         ghost = null;
+    }
+
+    private static Material[] Tones(Color color)
+    {
+        var tones = new Material[4]; float[] light = { 0.45f, 0.75f, 0.9f, 1f };
+        for (int i = 0; i < 4; i++) { tones[i] = MakeGhostMaterial(new Color(color.r * light[i], color.g * light[i], color.b * light[i], color.a)); tones[i].renderQueue++; }
+        return tones;
     }
 
     private static Material MakeGhostMaterial(Color color)
@@ -283,6 +310,7 @@ public class BuildSystem : NetworkBehaviour
     private void UpdateGhost()
     {
         if (ghost == null || playerCamera == null) return;
+        if (ghostMadeOf != SelectedMaterial) { Destroy(ghost); CreateGhost(selected); }   // another material: another shape
 
         var ray = playerCamera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
         Vector3 aim = Physics.Raycast(ray, out var hit, maxPlaceDistance, ~0, QueryTriggerInteraction.Ignore)
@@ -305,9 +333,10 @@ public class BuildSystem : NetworkBehaviour
         bool affordable = inventory == null || inventory.CanAfford(cw, cs, ch);
         ghostValid = ghostResult == PlaceResult.Ok && affordable;
         ghostReason = ghostResult != PlaceResult.Ok ? ReasonText(ghostResult) : (!affordable ? "NOT ENOUGH RESOURCES" : "");
-        if (item.woodOnly && SelectedMaterial != BuildCatalog.PartMaterial.Wood) { ghostValid = false; ghostReason = "WOOD ONLY"; }
+        if (!item.MadeOf(SelectedMaterial)) { ghostValid = false; ghostReason = item.MadeOf(BuildCatalog.PartMaterial.Hay) ? "HAY ONLY" : "WOOD ONLY"; }
 
         ghost.transform.SetPositionAndRotation(ghostPosition, Quaternion.Euler(0f, yaw, 0f));
+        if (ghostLook != null) { if (ghostPaintedValid != ghostValid) { ghostPaintedValid = ghostValid; ghostLook.PaintGhost(ghostDepth, ghostValid ? greenTones : redTones); } return; }
         var mat = ghostValid ? ghostGreen : ghostRed;
         foreach (var r in ghost.GetComponentsInChildren<MeshRenderer>()) if (r.sharedMaterial != mat) r.sharedMaterial = mat;
     }
@@ -322,6 +351,9 @@ public class BuildSystem : NetworkBehaviour
             case PlaceResult.InvalidGround: return "INVALID GROUND";
             case PlaceResult.NotBuildable: return "NOT AVAILABLE";
             case PlaceResult.OutsidePlain: return "BUILD ONLY ON THE PLAIN";
+            case PlaceResult.NeedsSkill: return "NEEDS A SKILL (Y)";
+            case PlaceResult.TooMany: return "TOO MANY: TAKE ONE DOWN FIRST";
+            case PlaceResult.OnlyOne: return "ONLY ONE CAULDRON FOR ALL THE PIGS";
             default: return "";
         }
     }
@@ -337,10 +369,16 @@ public class BuildSystem : NetworkBehaviour
         var pieces = FindObjectsByType<BuildingPiece>();
         float best = snapDistance; bool found = false; Vector3 bestPos = aim; float bestYaw = yaw;
 
-        float verticalWeight = kind == BuildCatalog.PieceKind.Ladder ? 0.35f : 0f;   // a ladder goes on the level you aim at, not on the next one up
+        // the level you aim at wins (0 for a foundation: everything is on the ground)
+        float verticalWeight = kind == BuildCatalog.PieceKind.Ladder ? 0.35f : kind == BuildCatalog.PieceKind.Wall || kind == BuildCatalog.PieceKind.Roof ? storeyWeight : 0f;
+        // a roof goes on your side of the wall you look at, not on the far side
+        var from = aim;
+        if (kind == BuildCatalog.PieceKind.Roof) { var back = transform.position - aim; back.y = 0f; from += Vector3.ClampMagnitude(back, 1f); }
         void Consider(Vector3 candidate, float candidateYaw)
         {
-            float d = new Vector2(candidate.x - aim.x, candidate.z - aim.z).magnitude + Mathf.Abs(candidate.y - aim.y) * verticalWeight;
+            if (kind == BuildCatalog.PieceKind.Roof && RoofStandsAt(pieces, candidate)) return;   // that place already has its roof: offer the next free one
+            float gap = kind == BuildCatalog.PieceKind.Wall ? StoreyGap(candidate.y, aim.y) : Mathf.Abs(candidate.y - aim.y);
+            float d = new Vector2(candidate.x - from.x, candidate.z - from.z).magnitude + gap * verticalWeight;
             if (d < best) { best = d; bestPos = candidate; bestYaw = candidateYaw; found = true; }
         }
 
@@ -361,9 +399,9 @@ public class BuildSystem : NetworkBehaviour
             }
             else if (kind == BuildCatalog.PieceKind.Wall)
             {
-                if (pk == BuildCatalog.PieceKind.Foundation)
+                if (pk == BuildCatalog.PieceKind.Foundation || pk == BuildCatalog.PieceKind.Roof)
                 {
-                    float h = gridSize * 0.5f;   // the four edges of a foundation
+                    float h = gridSize * 0.5f;   // the four edges of a foundation, or of the floor of an upper storey
                     Consider(pos + rot * new Vector3(h, 0f, 0f), YawOf(p) + 90f);
                     Consider(pos + rot * new Vector3(-h, 0f, 0f), YawOf(p) + 90f);
                     Consider(pos + rot * new Vector3(0f, 0f, h), YawOf(p));
@@ -416,6 +454,21 @@ public class BuildSystem : NetworkBehaviour
 
     // ------------------------------------------------------------------ structural validation (shared by preview and server)
 
+    /// <summary>How far a height is from the storey whose walls start at this base (0 = inside that storey).</summary>
+    private static float StoreyGap(float baseY, float y) => y < baseY ? baseY - y : Mathf.Max(0f, y - (baseY + 2.5f));
+
+    /// <summary>Is there already a roof at this height, practically in this place? (Roofs on neighbouring cells are 3 m apart.)</summary>
+    private bool RoofStandsAt(BuildingPiece[] pieces, Vector3 spot)
+    {
+        foreach (var p in pieces)
+        {
+            if (KindOf(p) != BuildCatalog.PieceKind.Roof) continue;
+            var d = p.transform.position - spot;
+            if (Mathf.Abs(d.y) < 0.15f && new Vector2(d.x, d.z).magnitude < roofSamePlaceDistance) return true;
+        }
+        return false;
+    }
+
     private static bool InsideFootprint(Vector3 point, Vector3 center, float yaw, Vector2 half, float tolerance)
     {
         var local = Quaternion.Inverse(Quaternion.Euler(0f, yaw, 0f)) * (point - center);
@@ -432,6 +485,13 @@ public class BuildSystem : NetworkBehaviour
     private BuildCatalog.PieceKind KindOf(BuildingPiece p) =>
         p.ItemIndex >= 0 && p.ItemIndex < catalog.items.Length ? catalog.items[p.ItemIndex].kind : BuildCatalog.PieceKind.Other;
 
+    private FirstPersonController skilledPig;
+    private FirstPersonController SkilledPig { get { if (skilledPig == null) skilledPig = GetComponent<FirstPersonController>(); return skilledPig; } }
+    /// <summary>The skill a piece needs before it can be built (-1 = none).</summary>
+    public static int SkillFor(BuildCatalog.PieceKind kind) => kind == BuildCatalog.PieceKind.Trap ? FirstPersonController.SkillTrap : kind == BuildCatalog.PieceKind.HayPile ? FirstPersonController.SkillTeleport : -1;
+    private bool HasSkillFor(BuildCatalog.PieceKind kind) => SkillFor(kind) < 0 || (SkilledPig != null && SkilledPig.SkillLevel(SkillFor(kind)) > 0);
+    private int LimitFor(BuildCatalog.PieceKind kind) => SkilledPig == null ? 0 : kind == BuildCatalog.PieceKind.Trap ? SkilledPig.MostTraps : kind == BuildCatalog.PieceKind.HayPile ? SkilledPig.MostHayPiles : 0;
+
     /// <summary>
     /// Can this item stand at (x, z) with this yaw? Works out the correct height from the support (ground, foundation
     /// top, wall top) and the wall level. Does not know about snapping. Used for the preview and, again, by the server.
@@ -442,6 +502,8 @@ public class BuildSystem : NetworkBehaviour
         if (catalog == null || index < 0 || index >= catalog.items.Length) return PlaceResult.NotBuildable;
         var item = catalog.items[index];
         if (!item.buildable || item.kind == BuildCatalog.PieceKind.Other) return PlaceResult.NotBuildable;
+
+        if (!HasSkillFor(item.kind)) return PlaceResult.NeedsSkill;
 
         BuildCatalog.LocalBounds(item, out Vector3 localCenter, out Vector3 localSize);
         var rotation = Quaternion.Euler(0f, yaw, 0f);
@@ -456,6 +518,14 @@ public class BuildSystem : NetworkBehaviour
 
         var pieces = FindObjectsByType<BuildingPiece>();
         var half2 = new Vector2(localSize.x * 0.5f, localSize.z * 0.5f);
+
+        if (item.kind == BuildCatalog.PieceKind.Cauldron) foreach (var p in pieces) if (p.IsSpawned && !p.Collapsing && p.IsCauldron) return PlaceResult.OnlyOne;   // one for the whole team
+        int most = LimitFor(item.kind);   // traps and hay piles: only so many of your own at a time
+        if (most > 0)
+        {
+            int mine = 0; foreach (var p in pieces) if (p.IsSpawned && !p.Collapsing && p.BuilderClientId == OwnerClientId && KindOf(p) == item.kind) mine++;
+            if (mine >= most) return PlaceResult.TooMany;
+        }
 
         switch (item.kind)
         {
@@ -478,30 +548,66 @@ public class BuildSystem : NetworkBehaviour
 
             case BuildCatalog.PieceKind.Wall:
             {
-                // supports: a Foundation (this wall becomes level 1) or a Wall (one level above it)
+                // supports: a Foundation (this wall becomes level 1), a Wall (one level above it) or a Roof, the floor of an upper storey
                 var supports = new List<(float top, int lvl)>();
                 foreach (var p in pieces)
                 {
                     var pk = KindOf(p);
-                    if (pk != BuildCatalog.PieceKind.Foundation && pk != BuildCatalog.PieceKind.Wall) continue;
+                    if (p.Collapsing || (pk != BuildCatalog.PieceKind.Foundation && pk != BuildCatalog.PieceKind.Wall && pk != BuildCatalog.PieceKind.Roof)) continue;
                     Info(p.ItemIndex, out Vector2 pHalf, out float pHeight);
                     if (!InsideFootprint(desired, p.transform.position, YawOf(p), pHalf, supportTolerance)) continue;
+                    if (pk == BuildCatalog.PieceKind.Roof) pHeight = 0f;   // sunk into the slab, like the walls around it: every wall of a storey has its top at the same height
                     supports.Add((p.transform.position.y + pHeight, pk == BuildCatalog.PieceKind.Foundation ? 1 : p.Level + 1));
                 }
                 if (supports.Count == 0) return PlaceResult.NoSupport;
                 supports.Sort((a, b) => a.top.CompareTo(b.top));
 
-                // the lowest free spot: if a wall already stands there, this one goes on top of it
+                // the storey you aim at ...
+                float aimedTop = supports[0].top, aimedGap = float.MaxValue;
+                foreach (var s in supports)
+                {
+                    float gap = StoreyGap(s.top, desired.y) + Mathf.Abs(s.top - desired.y) * 0.01f;   // on the line between two storeys: the one whose floor is nearer
+                    if (gap < aimedGap) { aimedGap = gap; aimedTop = s.top; }
+                }
+                // ... and there the lowest free spot from that storey up (a wall that already stands there gets this one on top), else the nearest one below
                 bool chosen = false; float chosenTop = 0f; int chosenLevel = 0;
                 foreach (var s in supports)
                 {
+                    bool above = s.top >= aimedTop - 0.01f;
+                    if (chosen && above && chosenTop >= aimedTop - 0.01f) break;
                     if (IsDuplicateWall(new Vector3(desired.x, s.top, desired.z), yaw, pieces)) continue;
-                    chosen = true; chosenTop = s.top; chosenLevel = s.lvl; break;
+                    chosen = true; chosenTop = s.top; chosenLevel = s.lvl;
                 }
                 if (!chosen) return PlaceResult.Obstructed;
                 if (chosenLevel > maxWallLevels) return PlaceResult.TooHigh;
                 position = new Vector3(desired.x, chosenTop, desired.z);
                 level = chosenLevel;
+                break;
+            }
+
+            case BuildCatalog.PieceKind.Firepit:
+            case BuildCatalog.PieceKind.Cauldron:
+            {
+                // stands on the ground, on a foundation or on the floor of an upper storey: whichever is nearest to the height you aim at
+                if (!TryGroundY(desired.x, desired.z, out float best)) return PlaceResult.InvalidGround;
+                foreach (var p in pieces)
+                {
+                    var pk = KindOf(p); if (p.Collapsing || (pk != BuildCatalog.PieceKind.Foundation && pk != BuildCatalog.PieceKind.Roof)) continue;
+                    Info(p.ItemIndex, out Vector2 pHalf, out float pHeight);
+                    if (!InsideFootprint(desired, p.transform.position, YawOf(p), pHalf, 0f)) continue;
+                    float top = p.transform.position.y + pHeight;
+                    if (pk == BuildCatalog.PieceKind.Foundation ? top > best && desired.y < top + 2f || Mathf.Abs(top - desired.y) < Mathf.Abs(best - desired.y) : Mathf.Abs(top - desired.y) < Mathf.Abs(best - desired.y)) best = top;
+                }
+                position = new Vector3(desired.x, best, desired.z);
+                break;
+            }
+
+            case BuildCatalog.PieceKind.Trap:
+            case BuildCatalog.PieceKind.HayPile:
+            {
+                // only on the bare ground: never on a foundation, so never inside a house
+                if (!TryGroundY(desired.x, desired.z, out float groundY)) return PlaceResult.InvalidGround;
+                position = new Vector3(desired.x, groundY, desired.z);
                 break;
             }
 
@@ -550,29 +656,31 @@ public class BuildSystem : NetworkBehaviour
 
             case BuildCatalog.PieceKind.Roof:
             {
-                // supported by walls whose top lies under the roof. With walls on several levels the roof goes on the level you aim at
-                // (the wall top nearest to the aimed height), so a floor for the next storey can be laid below the upper walls.
-                float topY = float.MinValue; int topLevel = 0; bool any = false; float bestGap = float.MaxValue;
+                // supported by walls whose top lies under the roof, or by a roof right next to it that rests on a wall itself (so the middle
+                // of a 3 x 3 house can be covered, but never further than one cell from a wall). With several storeys the roof goes on the free
+                // level nearest to the height you aim at.
+                float topY = 0f; int topLevel = 0; bool any = false, free = false; float bestGap = float.MaxValue;
+                void Offer(float top, int lvl)
+                {
+                    any = true;
+                    float gap = Mathf.Abs(top - desired.y);
+                    if (gap >= bestGap || RoofStandsAt(pieces, new Vector3(desired.x, top, desired.z))) return;   // no second roof in the same place
+                    free = true; bestGap = gap; topY = top; topLevel = lvl;
+                }
                 foreach (var p in pieces)
                 {
-                    if (KindOf(p) != BuildCatalog.PieceKind.Wall) continue;
-                    Info(p.ItemIndex, out _, out float pHeight);
-                    if (!InsideFootprint(p.transform.position, desired, yaw, half2, supportTolerance)) continue;
-                    float top = p.transform.position.y + pHeight;
-                    float gap = Mathf.Abs(top - desired.y);
-                    if (gap < bestGap) { bestGap = gap; topY = top; topLevel = p.Level; }
-                    any = true;
+                    if (p.Collapsing) continue;
+                    var pk = KindOf(p);
+                    if (pk == BuildCatalog.PieceKind.Wall)
+                    {
+                        Info(p.ItemIndex, out _, out float pHeight);
+                        if (InsideFootprint(p.transform.position, desired, yaw, half2, supportTolerance)) Offer(p.transform.position.y + pHeight, p.Level);
+                    }
+                    else if (pk == BuildCatalog.PieceKind.Roof && BuildingPiece.RoofsTouch(desired, p.transform.position) && p.RestsOnWall(pieces)) Offer(p.transform.position.y, p.Level);
                 }
                 if (!any) return PlaceResult.NoSupport;
+                if (!free) return PlaceResult.Obstructed;
                 if (topLevel > maxWallLevels) return PlaceResult.TooHigh;
-                foreach (var p in pieces)     // no second roof in the same place
-                {
-                    if (KindOf(p) != BuildCatalog.PieceKind.Roof) continue;
-                    var d = p.transform.position - new Vector3(desired.x, topY, desired.z);
-                    // Roofs next to each other legitimately overlap by their overhang (3.2 m wide on a 3 m grid), so only a roof
-                    // practically on top of this spot counts as "the same place".
-                    if (Mathf.Abs(d.y) < 0.15f && new Vector2(d.x, d.z).magnitude < roofSamePlaceDistance) return PlaceResult.Obstructed;
-                }
                 position = new Vector3(desired.x, topY, desired.z);
                 level = topLevel;
                 break;
@@ -597,6 +705,7 @@ public class BuildSystem : NetworkBehaviour
                 if (item.kind == BuildCatalog.PieceKind.Roof && (pk == BuildCatalog.PieceKind.Wall || pk == BuildCatalog.PieceKind.Foundation)) continue;
                 if (item.kind == BuildCatalog.PieceKind.Roof && pk == BuildCatalog.PieceKind.Roof) continue;   // neighbouring roofs share an edge; the "same place" rule above stops real duplicates
                 if (item.kind == BuildCatalog.PieceKind.Wall && pk == BuildCatalog.PieceKind.Roof) continue;   // a wall of the next storey stands on a floor (roof) that is already there
+                if ((item.kind == BuildCatalog.PieceKind.Firepit || item.kind == BuildCatalog.PieceKind.Cauldron) && (pk == BuildCatalog.PieceKind.Foundation || pk == BuildCatalog.PieceKind.Roof)) continue;   // it stands on it
                 if (item.kind == BuildCatalog.PieceKind.Ladder && (pk == BuildCatalog.PieceKind.Wall || pk == BuildCatalog.PieceKind.Foundation || pk == BuildCatalog.PieceKind.Roof)) continue;   // it leans on them (a ladder on top of a ladder only touches it)
             }
             return PlaceResult.Obstructed;                                         // tree, rock, log, resource, player, other structure
@@ -698,7 +807,7 @@ public class BuildSystem : NetworkBehaviour
 
         var item = catalog.items[index];
         if (!item.buildable) { PlaceResultRpc(8); return; }
-        if (item.woodOnly && mat != BuildCatalog.PartMaterial.Wood) { PlaceResultRpc(8); return; }
+        if (!item.MadeOf(mat)) { PlaceResultRpc(8); return; }
         item.CostFor(mat, out int costWood, out int costStone, out int costHay);
         if (inventory == null || !inventory.CanAfford(costWood, costStone, costHay)) { PlaceResultRpc(1); return; }
 
@@ -710,7 +819,7 @@ public class BuildSystem : NetworkBehaviour
         var result = Evaluate(index, desired, yaw, out Vector3 position, out int level);
         if (result != PlaceResult.Ok)
         {
-            PlaceResultRpc(result == PlaceResult.NoSupport ? 5 : result == PlaceResult.TooHigh ? 6 : result == PlaceResult.InvalidGround ? 7 : result == PlaceResult.NotBuildable ? 8 : result == PlaceResult.OutsidePlain ? 9 : 2);
+            PlaceResultRpc(result == PlaceResult.NoSupport ? 5 : result == PlaceResult.TooHigh ? 6 : result == PlaceResult.InvalidGround ? 7 : result == PlaceResult.NotBuildable ? 8 : result == PlaceResult.OutsidePlain ? 9 : result == PlaceResult.NeedsSkill ? 10 : result == PlaceResult.TooMany ? 11 : result == PlaceResult.OnlyOne ? 12 : 2);
             return;
         }
 
@@ -719,8 +828,8 @@ public class BuildSystem : NetworkBehaviour
         try
         {
             var instance = Instantiate(buildingPrefab, position, Quaternion.Euler(0f, yaw, 0f));
-            instance.GetComponent<BuildingPiece>().ServerSetup(index, level, OwnerClientId, mat);   // the builder owns the piece (only they can repair it)
-            instance.GetComponent<NetworkObject>().Spawn();
+            instance.GetComponent<BuildingPiece>().ServerSetup(index, level, OwnerClientId, mat, mat == BuildCatalog.PartMaterial.Wood && TryGetComponent(out FirstPersonController skilled) ? skilled.SkillWoodHpPercent : 0);   // the builder owns the piece (only they can repair it)
+            instance.GetComponent<NetworkObject>().Spawn(true);
 
             // A Foundation clears the small pickups under it (the grass is cleared by the piece itself on every peer).
             if (item.kind == BuildCatalog.PieceKind.Foundation)
@@ -755,6 +864,9 @@ public class BuildSystem : NetworkBehaviour
             case 6: Say("TOO HIGH"); break;
             case 7: Say("INVALID GROUND"); break;
             case 9: Say("BUILD ONLY ON THE PLAIN"); break;
+            case 10: Say(ReasonText(PlaceResult.NeedsSkill)); break;
+            case 11: Say(ReasonText(PlaceResult.TooMany)); break;
+            case 12: Say(ReasonText(PlaceResult.OnlyOne)); break;
             default: Say("NOT AVAILABLE"); break;
         }
     }
@@ -763,64 +875,28 @@ public class BuildSystem : NetworkBehaviour
 
     private void OnGUI()
     {
+        GUI.depth = -20;
         if (LobbyHud.Waiting) return;
         if (!IsSpawned || !IsOwner || catalog == null || !CanBuild) return;
 
-        float scale = Mathf.Clamp(Screen.height / 1080f, 1f, 2f);   // never below 1: IMGUI text does not shrink
-        GUI.depth = -20;
+        float scale = UiScale.Value;
 
-        if (menuOpen)
-        {
-            var listed = new List<int>();
-            for (int i = 0; i < catalog.items.Length; i++) if (catalog.items[i].buildable && (!catalog.items[i].woodOnly || SelectedMaterial == BuildCatalog.PartMaterial.Wood)) listed.Add(i);   // a wood-only item (the ladder) shows on the WOOD tab only
-
-            float w = 400f * scale, rowH = 62f * scale, pad = 12f * scale;
-            float tabsH = 40f * scale;
-            float h = pad * 3f + 56f * scale + tabsH + rowH * listed.Count + 26f * scale;
-            var box = new Rect(24f * scale, (Screen.height - h) * 0.5f, w, h);
-            GUI.Box(box, "BUILD   (B to close)");
-            string have = inventory == null ? "" : inventory.Creative
-                ? "You have:  Wood ∞   Stone ∞   Hay ∞   (Creative Mode)"
-                : "You have:  Wood " + inventory.Wood + "   Stone " + inventory.Stone + "   Hay " + inventory.Hay;
-            GUI.Label(new Rect(box.x + pad, box.y + 24f * scale, w - pad * 2f, 22f * scale), have);
-            GUI.Label(new Rect(box.x + pad, box.y + 44f * scale, w - pad * 2f, 22f * scale), "SNAPPING: " + (snapping ? "ON" : "OFF") + "   (" + snapToggleKey + " to toggle)");
-            // material tabs: Hay | Wood | Stone  (left / right arrows, or click)
-            string[] tabNames = { "HAY", "WOOD", "STONE" };
-            float tabW = (w - pad * 2f - 8f * scale) / 3f;
-            for (int t = 0; t < 3; t++)
-            {
-                var tr = new Rect(box.x + pad + t * (tabW + 4f * scale), box.y + 70f * scale, tabW, tabsH - 4f * scale);
-                var prevc = GUI.color; GUI.color = t == tab ? new Color(1f, 0.92f, 0.4f) : Color.white;
-                if (GUI.Button(tr, (t == tab ? "< " + tabNames[t] + " >" : tabNames[t]))) tab = t;
-                GUI.color = prevc;
-            }
-            GUI.Label(new Rect(box.x + pad, box.y + 70f * scale + tabsH - 2f * scale, w - pad * 2f, 20f * scale), "Material: LEFT / RIGHT arrow keys");
-            for (int r = 0; r < listed.Count; r++)
-            {
-                var item = catalog.items[listed[r]];
-                item.CostFor(SelectedMaterial, out int cw0, out int cs0, out int ch0);
-                bool ok = inventory != null && inventory.CanAfford(cw0, cs0, ch0);
-                var rect = new Rect(box.x + pad, box.y + 72f * scale + tabsH + 14f * scale + r * (rowH + 4f * scale), w - pad * 2f, rowH);
-                var prev = GUI.color; GUI.color = ok ? Color.white : new Color(1f, 0.6f, 0.6f);
-                if (GUI.Button(rect, item.displayName + "\nCost: " + catalog.CostText(item, SelectedMaterial) + "   |   HP " + item.HealthFor(SelectedMaterial) + (ok ? "" : "   (NOT ENOUGH RESOURCES)")) && ok) SelectItem(listed[r]);
-                GUI.color = prev;
-            }
-        }
+        if (menuOpen) DrawBuildMenu();
 
         if (selected >= 0)
         {
             var item = catalog.items[selected];
             var style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, fontSize = Mathf.RoundToInt(18f * scale) };
             style.normal.textColor = Color.white; style.hover.textColor = style.normal.textColor;
-            string line1 = item.displayName + " (" + SelectedMaterial.ToString().ToUpper() + ")   |   Cost: " + catalog.CostText(item, SelectedMaterial) + "   |   SNAPPING: " + (snapping ? "ON" : "OFF") + " [" + snapToggleKey + "]";
-            GUI.Label(new Rect(0, Screen.height - 176f * scale, Screen.width, 28f * scale), line1, style);
+            string line1 = item.displayName + (item.others ? "" : " (" + SelectedMaterial.ToString().ToUpper() + ")") + "   |   Cost: " + catalog.CostText(item, SelectedMaterial) + "   |   SNAPPING: " + (snapping ? "ON" : "OFF") + " [" + snapToggleKey + "]";
+            GUI.Label(new Rect(0, Screen.height - 198f * scale, Screen.width, 28f * scale), line1, style);
             string line2 = "[LMB] Place    [Left/Right] Material    [" + rotateKey + "/" + rotateBackKey + "] Rotate    [RMB / " + menuKey + " / Esc] Cancel";
-            GUI.Label(new Rect(0, Screen.height - 150f * scale, Screen.width, 28f * scale), line2, style);
+            GUI.Label(new Rect(0, Screen.height - 172f * scale, Screen.width, 28f * scale), line2, style);
             if (!string.IsNullOrEmpty(ghostReason))
             {
                 style.fontSize = Mathf.RoundToInt(24f * scale);
                 style.normal.textColor = new Color(1f, 0.4f, 0.4f); style.hover.textColor = style.normal.textColor;
-                GUI.Label(new Rect(0, Screen.height - 120f * scale, Screen.width, 32f * scale), ghostReason, style);
+                GUI.Label(new Rect(0, Screen.height - 142f * scale, Screen.width, 32f * scale), ghostReason, style);
             }
         }
 

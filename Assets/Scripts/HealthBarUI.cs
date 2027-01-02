@@ -44,11 +44,12 @@ public class HealthBarUI : MonoBehaviour
 
     private void OnGUI()
     {
+        var kind = Event.current.type; if (kind != EventType.Repaint && kind != EventType.MouseUp) return;   // nothing here needs the layout pass: half the work
         if (LobbyHud.Waiting) return;   // no bars in the lobby
         if (health == null || !health.IsSpawned || !health.IsOwner) return;
         if (character != null && !character.HasChosen) return; // hidden on the character-selection screen
 
-        float scale = Mathf.Clamp(Screen.height / 1080f, 0.6f, 2f);
+        float scale = UiScale.Value;
         float w = barWidth * scale, h = barHeight * scale, m = margin * scale, gap = barGap * scale;
         var bar = new Rect(Screen.width - w - m, Screen.height - h - m, w, h);
 

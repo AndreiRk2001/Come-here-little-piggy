@@ -33,7 +33,7 @@ public class Hotbar : MonoBehaviour
     private MatchState match;
     private GUIStyle numberStyle, labelStyle, noteStyle;
     private BuildSystem build;
-    private GameObject viewBuild, viewSledge, viewStone;
+    private GameObject viewBuild, viewSledge, viewStone, viewShield; private Mesh[] shieldMeshes; private Material viewShieldLight; private float shieldRaise;
     private Mesh viewSphere;
     private Material viewMaterial;
     private Mesh viewCylinder;
@@ -58,6 +58,7 @@ public class Hotbar : MonoBehaviour
     {
         if (configured && wolf == isWolf) return;
         configured = true; wolf = isWolf; Selected = 0;
+        pawT = -1f; if (viewPaw != null) viewPaw.SetActive(false);   // the role changed on the same body: a Pig must not keep the Wolf's paw
     }
 
     /// <summary>The Wolf cannot change its tool while it fills its breath or blows.</summary>
@@ -65,7 +66,7 @@ public class Hotbar : MonoBehaviour
 
     public void Select(int index)
     {
-        if (SlotLocked) return;
+        if (SlotLocked || CarriesBucket) return;
         if (index >= 0 && index < Slots.Length) Selected = index;
     }
 
@@ -98,7 +99,8 @@ public class Hotbar : MonoBehaviour
         var kb = Keyboard.current;
         if (kb != null)
         {
-            if (kb.digit1Key.wasPressedThisFrame) Press(0);
+            if (CarriesBucket) { if (kb.digit1Key.wasPressedThisFrame || kb.digit2Key.wasPressedThisFrame || kb.digit3Key.wasPressedThisFrame) Hint("YOUR HANDS ARE FULL"); }
+            else if (kb.digit1Key.wasPressedThisFrame) Press(0);
             if (kb.digit2Key.wasPressedThisFrame) Press(1);
             if (kb.digit3Key.wasPressedThisFrame) Press(2);
             if (kb.digit4Key.wasPressedThisFrame)
@@ -108,6 +110,7 @@ public class Hotbar : MonoBehaviour
                 else Press(3);
             }
         }
+        if (HandleBucket(kb)) return;
         HandleStones(menuOpen);
         if (menuOpen) return;
         var mouse = Mouse.current;
@@ -120,6 +123,22 @@ public class Hotbar : MonoBehaviour
                 Selected = ((Selected + (wheel < 0f ? 1 : -1)) % n + n) % n;   // wheel down = next, wheel up = previous, around the ends
             }
         }
+    }
+
+    private bool CarriesBucket { get { if (wolf) return false; if (pigController == null) pigController = GetComponent<FirstPersonController>(); return pigController != null && pigController.CarriesBucket; } }
+    private bool hadBucket; private int slotBefore;
+
+    /// <summary>A bucket takes both hands: no slot is selected, and the left mouse button throws out what is in it. The slot from before comes back afterwards.</summary>
+    private bool HandleBucket(Keyboard kb)
+    {
+        bool has = CarriesBucket;
+        if (has && !hadBucket) { slotBefore = Selected; Selected = -1; }
+        if (!has && hadBucket && Selected < 0) Selected = slotBefore;
+        hadBucket = has; if (!has) return false;
+        throwCharging = false; pigController.ThrowCharging = false; pigController.ShieldHeld = false; pigController.ZoomHeld = false;
+        if (viewCamera == null) viewCamera = GetComponentInChildren<Camera>(true);
+        var mouse = Mouse.current; if (mouse != null && mouse.leftButton.wasPressedThisFrame && Cursor.lockState == CursorLockMode.Locked && viewCamera != null) pigController.RequestPour(viewCamera.transform.forward);
+        return true;
     }
 
     private float nextThrowAt;
@@ -141,8 +160,10 @@ public class Hotbar : MonoBehaviour
         if (pigController == null) return;
         bool locked = Cursor.lockState == CursorLockMode.Locked && !menuOpen;
         var mouse = Mouse.current;
-        pigController.ZoomHeld = StonesSelected && locked && mouse != null && mouse.rightButton.isPressed;
-        if (!StonesSelected || !locked || mouse == null || pigController.IsHiding) { throwCharging = false; pigController.ThrowCharging = false; HideThrowPreview(); return; }
+        bool right = locked && mouse != null && mouse.rightButton.isPressed;
+        pigController.ShieldHeld = right && Selected < 0;   // the shield needs an empty hand ...
+        pigController.ZoomHeld = right && StonesSelected;    // ... and with stones the right button always aims
+        if (!StonesSelected || !locked || mouse == null || pigController.IsHiding || pigController.ShieldUp || pigController.Teleporting || pigController.IsStunned) { throwCharging = false; pigController.ThrowCharging = false; return; }
         if (inventory == null) inventory = GetComponent<Inventory>();
         if (viewCamera == null) viewCamera = GetComponentInChildren<Camera>(true);
         if (viewCamera == null || inventory == null) return;
@@ -159,17 +180,8 @@ public class Hotbar : MonoBehaviour
         else
         {
             throwChargeTime = Mathf.Min(pigController.ThrowChargeSeconds, throwChargeTime + Time.deltaTime);
-            if (mouse.leftButton.isPressed)
-            {
-                // the path this throw will fly, redrawn every frame as the charge (the speed) grows
-                var pt = viewCamera.transform;
-                float previewSpeed = pigController.ThrowSpeedFor(throwChargeTime / Mathf.Max(0.05f, pigController.ThrowChargeSeconds));
-                Vector3 previewOrigin = pt.position + pt.forward * 0.6f - pt.up * 0.12f;
-                ShowThrowPreview(previewOrigin, AimDirection(previewOrigin, pt, previewSpeed, pigController.StoneGravity) * previewSpeed, pigController.StoneGravity);
-            }
             if (!mouse.leftButton.isPressed)
             {
-                HideThrowPreview();
                 throwCharging = false;
                 nextThrowAt = Time.time + pigController.ThrowCooldown;
                 var t = viewCamera.transform;
@@ -199,6 +211,7 @@ public class Hotbar : MonoBehaviour
         if (disc < 0f) return cam.forward;   // too far for this throw: it falls short, along the crosshair (never lobbed up)
         float angle = Mathf.Atan((v2 - Mathf.Sqrt(disc)) / (gravity * dx));
         angle = Mathf.Clamp(angle, -0.6f, 0.95f);   // never steeper than about 55 degrees up
+        if (angle - Mathf.Asin(Mathf.Clamp(cam.forward.y, -1f, 1f)) > (pigController != null ? pigController.ThrowMaxLiftRadians(Mathf.InverseLerp(pigController.ThrowSpeedFor(0f), pigController.ThrowSpeedFor(1f), speed)) : 0.26f)) return cam.forward;   // it would need a lob: no, the stone leaves along the crosshair and falls short (charge more for more distance)
         return ((flat / dx) * Mathf.Cos(angle) + Vector3.up * Mathf.Sin(angle)).normalized;
     }
 
@@ -222,48 +235,6 @@ public class Hotbar : MonoBehaviour
         return found;
     }
 
-    // ---- the throw preview: while the stone is charged, the path it WILL fly (dots) and where it lands (a ball) are drawn, with the same
-    // aim and the same speed the throw will use, so what you see is what you get.
-    private LineRenderer throwLine; private Transform throwMark; private Material throwMaterial;
-    private readonly Vector3[] throwPoints = new Vector3[101];
-
-    private void ShowThrowPreview(Vector3 origin, Vector3 velocity, float gravity)
-    {
-        if (throwMaterial == null) { var shader = Shader.Find("Universal Render Pipeline/Unlit"); if (shader == null) return; throwMaterial = new Material(shader) { color = new Color(1f, 0.85f, 0.3f, 1f) }; }
-        if (throwLine == null)
-        {
-            var go = new GameObject("ThrowPreviewLine");
-            throwLine = go.AddComponent<LineRenderer>();
-            throwLine.useWorldSpace = true; throwLine.widthMultiplier = 0.06f; throwLine.sharedMaterial = throwMaterial;
-            throwLine.startColor = throwLine.endColor = new Color(1f, 0.85f, 0.3f, 1f);
-            throwLine.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; throwLine.receiveShadows = false;
-            var ball = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            Destroy(ball.GetComponent<Collider>());
-            ball.name = "ThrowPreviewLanding"; ball.transform.localScale = Vector3.one * 0.4f;
-            ball.GetComponent<Renderer>().sharedMaterial = throwMaterial;
-            ball.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            throwMark = ball.transform;
-        }
-        const float dt = 0.04f;
-        Vector3 p = origin, v = velocity; int n = 0; throwPoints[n++] = p;
-        bool landed = false;
-        while (n < throwPoints.Length && !landed)
-        {
-            v.y -= gravity * dt; Vector3 next = p + v * dt;   // the same order as StoneProjectile (speed first, then the step)
-            Vector3 step = next - p; float len = step.magnitude;
-            if (len > 0.0001f && SolidRay(p, step / len, len, out var hit)) { next = hit.point; landed = true; }
-            throwPoints[n++] = next; p = next;
-        }
-        throwLine.positionCount = n; throwLine.SetPositions(throwPoints);
-        throwLine.enabled = true;
-        throwMark.gameObject.SetActive(landed); if (landed) throwMark.position = p;
-    }
-
-    private void HideThrowPreview()
-    {
-        if (throwLine != null) throwLine.enabled = false;
-        if (throwMark != null) throwMark.gameObject.SetActive(false);
-    }
 
     /// <summary>The little note under a slot: cooldown, cost, or what is missing.</summary>
     private string SlotNote(int index)
@@ -342,18 +313,24 @@ public class Hotbar : MonoBehaviour
     {
         if (LobbyHud.Waiting)   // nothing in the hands (and no paw) while the lobby waits
         {
-            if (viewBuild != null) viewBuild.SetActive(false); if (viewSledge != null) viewSledge.SetActive(false); if (viewStone != null) viewStone.SetActive(false); if (viewPaw != null) viewPaw.SetActive(false);
+            if (viewBuild != null) viewBuild.SetActive(false); if (viewSledge != null) viewSledge.SetActive(false); if (viewStone != null) viewStone.SetActive(false); if (viewShield != null) viewShield.SetActive(false); if (viewPaw != null) viewPaw.SetActive(false);
             return;
         }
         bool pig = !wolf;
         if (viewCamera == null) viewCamera = GetComponentInChildren<Camera>(true);
         if (wolf && viewCamera != null) UpdatePaw();   // the Wolf's own view: a paw that sweeps across the screen when it slashes
-        if (!pig || viewCamera == null) { if (viewBuild != null) viewBuild.SetActive(false); if (viewSledge != null) viewSledge.SetActive(false); if (viewStone != null) viewStone.SetActive(false); return; }
+        if (!pig || viewCamera == null) { if (viewBuild != null) viewBuild.SetActive(false); if (viewSledge != null) viewSledge.SetActive(false); if (viewStone != null) viewStone.SetActive(false); if (viewShield != null) viewShield.SetActive(false); return; }
         if (viewBuild == null) CreateViewmodels();
         if (viewBuild == null) return;
         viewBuild.SetActive(Selected == 0);
         viewSledge.SetActive(Selected == 1);
         if (viewStone != null) viewStone.SetActive(Selected == 2 && (throwCharging || Time.time >= nextThrowAt));   // gone from the hand while the next stone is being picked up
+        if (viewShield != null && pigController != null)   // the stone shield comes up from the bottom right
+        {
+            shieldRaise = Mathf.MoveTowards(shieldRaise, pigController.ShieldUp ? 1f : 0f, Time.deltaTime * 9f); viewShield.SetActive(shieldRaise > 0.01f);
+            viewShield.transform.localPosition = Vector3.Lerp(new Vector3(0.6f, -1f, 0.75f), new Vector3(0.36f, -0.24f, 0.75f), Mathf.SmoothStep(0f, 1f, shieldRaise));
+            if (pigController.ShieldUp && viewStone != null) viewStone.SetActive(false);
+        }
         if (swingT >= 0f && viewBuild != null)
         {
             swingT += Time.deltaTime;
@@ -384,6 +361,10 @@ public class Hotbar : MonoBehaviour
         var stoneRenderer = viewStone.AddComponent<MeshRenderer>(); stoneRenderer.sharedMaterial = darkMaterial(new Color(0.5f, 0.52f, 0.58f), ref capMat2);
         stoneRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; stoneRenderer.receiveShadows = false;
         viewStone.SetActive(false);
+        viewShield = new GameObject("ViewShield") { hideFlags = HideFlags.DontSave }; viewShield.transform.SetParent(viewCamera.transform, false); viewShield.transform.localRotation = Quaternion.Euler(6f, 172f, 4f); viewShield.transform.localScale = Vector3.one * 0.48f;   // the carved face is turned to the player, so it reads as a shield
+        shieldMeshes = StoneShield.Build(viewShield.transform, stoneRenderer.sharedMaterial, viewShieldLight = model.MakeToolMaterial(new Color(0.66f, 0.68f, 0.73f)));
+        foreach (var part in viewShield.GetComponentsInChildren<MeshRenderer>()) { part.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; part.receiveShadows = false; }
+        viewShield.SetActive(false);
     }
 
     /// <summary>A handle (a thin cylinder) with a head (a thicker, shorter cylinder across its top), parented to the camera.</summary>
@@ -431,13 +412,11 @@ public class Hotbar : MonoBehaviour
 
     private void OnDestroy()
     {
-        if (throwLine != null) Destroy(throwLine.gameObject);
-        if (throwMark != null) Destroy(throwMark.gameObject);
-        if (throwMaterial != null) Destroy(throwMaterial);
         if (viewBuild != null) Destroy(viewBuild);
         if (viewSledge != null) Destroy(viewSledge);
         if (viewStone != null) Destroy(viewStone);
         if (capMat2 != null) Destroy(capMat2);
+        if (viewShield != null) Destroy(viewShield); if (viewShieldLight != null) Destroy(viewShieldLight); if (shieldMeshes != null) foreach (var m in shieldMeshes) if (m != null) Destroy(m);
         if (viewPaw != null) Destroy(viewPaw);
         if (pawFur != null) Destroy(pawFur);
         if (pawClaw != null) Destroy(pawClaw);
@@ -452,7 +431,7 @@ public class Hotbar : MonoBehaviour
     {
         if (LobbyHud.Waiting) return;
         if (!Active) return;
-        float scale = Mathf.Clamp(Screen.height / 1080f, 1f, 2f);
+        float scale = UiScale.Value;
         GUI.depth = -35;
         if (numberStyle == null)
         {
@@ -497,7 +476,15 @@ public class Hotbar : MonoBehaviour
         {
             noteStyle.fontSize = Mathf.RoundToInt(18f * scale); noteStyle.alignment = TextAnchor.MiddleCenter;
             noteStyle.normal.textColor = new Color(1f, 0.8f, 0.5f); noteStyle.hover.textColor = noteStyle.normal.textColor;
-            GUI.Label(new Rect(0f, Screen.height * 0.5f + 40f * scale, Screen.width, 30f * scale), hintText, noteStyle);
+            GUI.Label(new Rect(0f, Screen.height * 0.5f - 70f * scale, Screen.width, 30f * scale), hintText, noteStyle);
+            noteStyle.alignment = TextAnchor.LowerCenter;
+        }
+        if (CarriesBucket)
+        {
+            bool boiling = pigController.Bucket == FirstPersonController.BucketKind.Boiling;
+            noteStyle.fontSize = Mathf.RoundToInt(18f * scale); noteStyle.alignment = TextAnchor.MiddleCenter;
+            noteStyle.normal.textColor = boiling ? new Color(1f, 0.6f, 0.35f) : new Color(0.65f, 0.85f, 1f); noteStyle.hover.textColor = noteStyle.active.textColor = noteStyle.normal.textColor;
+            GUI.Label(new Rect(0f, y - 62f * scale, Screen.width, 30f * scale), boiling ? "BOILING WATER:  LEFT MOUSE throws it on the Wolf  (" + pigController.ScaldRange.ToString("0.#") + " m)" : "BUCKET OF WATER:  take it to the cauldron  (LEFT MOUSE pours it out)", noteStyle);
             noteStyle.alignment = TextAnchor.LowerCenter;
         }
         if (showFur)   // the 4th slot: the wolf fur (not a tool: it is put on and taken off)
@@ -521,10 +508,10 @@ public class Hotbar : MonoBehaviour
             GUI.Label(new Rect(14f * scale, Screen.height - 120f * scale, 500f * scale, 26f * scale), text, noteStyle);
             noteStyle.alignment = TextAnchor.LowerCenter;
         }
-        if (throwCharging && pigController != null)   // the throw POWER bar (under the crosshair): the longer you hold, the farther it flies; letting go at any moment throws
+        if (throwCharging && pigController != null)   // the throw POWER bar (right under the crosshair): the longer you hold, the farther it flies; letting go at any moment throws
         {
             float bw = 220f * scale, bh = 12f * scale;
-            var bar = new Rect((Screen.width - bw) * 0.5f, Screen.height * 0.5f + 70f * scale, bw, bh);
+            var bar = new Rect((Screen.width - bw) * 0.5f, Screen.height * 0.5f + 16f * scale, bw, bh);   // between the crosshair and the prompts
             GUI.color = new Color(0f, 0f, 0f, 0.6f); GUI.DrawTexture(new Rect(bar.x - 2f, bar.y - 2f, bar.width + 4f, bar.height + 4f), Texture2D.whiteTexture);
             GUI.color = new Color(1f, 0.85f, 0.3f); GUI.DrawTexture(new Rect(bar.x, bar.y, bar.width * Mathf.Clamp01(throwChargeTime / Mathf.Max(0.05f, pigController.ThrowChargeSeconds)), bar.height), Texture2D.whiteTexture);
         }

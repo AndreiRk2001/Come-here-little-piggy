@@ -17,7 +17,7 @@ public class AmbientAudio : MonoBehaviour
     [SerializeField, Range(0f, 1f)] private float ambienceVolume = 0.5f;
 
     [Header("Wolf scream (the night begins)")]
-    [Tooltip("Played once, for everybody, at the moment the night begins (loaded from Resources/WolfScream).")]
+    [Tooltip("Played once, for everybody, at the moment the night begins (loaded from Resources/Audio/WolfScream).")]
     [SerializeField, Range(0f, 1f)] private float screamVolume = 1f;
     private AudioSource screamSource; private AudioClip scream; private int lastScreamIndex = -1;
 
@@ -41,7 +41,7 @@ public class AmbientAudio : MonoBehaviour
         cycle = GetComponent<DayNightCycle>();
         ambienceSource = MakeSource(dayAmbience);
         heartbeatSource = MakeSource(heartbeat);
-        scream = Resources.Load<AudioClip>("WolfScream");
+        scream = Resources.Load<AudioClip>("Audio/WolfScream");
         screamSource = gameObject.AddComponent<AudioSource>(); screamSource.clip = scream; screamSource.loop = false; screamSource.playOnAwake = false; screamSource.spatialBlend = 0f; screamSource.volume = screamVolume;
     }
 

@@ -37,6 +37,39 @@ public static class CaveBuilder
         return l;
     }
 
+    /// <summary>The stones of the cave mouth: a closed tunnel (two sides, a roof and a dark back wall) 3 m wide and 4.1 m high, so that the Wolf walks in standing, with rocks around it.
+    /// The rocks have the collider of their own shape: a SphereCollider on a flattened ball is as big as its longest side and hung invisibly into the way.</summary>
+    private static void MouthRocks(Transform mouth, Material rock, Material dark)
+    {
+        foreach (var n in new[] { "PillarL", "PillarR", "Lintel", "SideL", "SideR", "Roof", "RockHeapL", "RockHeapR", "RockTop", "BackWall" }) { var old = mouth.Find(n); if (old != null) Object.DestroyImmediate(old.gameObject); }
+        const float Open = 4.1f, Under = 0.3f;   // the height of the way in; how deep the walls stand in the ground
+        foreach (int s in new[] { -1, 1 })
+        {
+            string side = s < 0 ? "L" : "R";
+            Box(mouth, "Pillar" + side, PrimitiveType.Cube, new Vector3(2.3f * s, (Open + 0.1f - Under) * 0.5f, 0f), new Vector3(1.6f, Open + 0.1f + Under, 1.8f), rock);
+            Box(mouth, "Side" + side, PrimitiveType.Cube, new Vector3(2.1f * s, (Open + 0.1f - Under) * 0.5f, 2.2f), new Vector3(1.1f, Open + 0.1f + Under, 3f), rock);
+        }
+        Box(mouth, "Lintel", PrimitiveType.Cube, new Vector3(0f, Open + 0.6f, 0f), new Vector3(6.6f, 1.2f, 2.2f), rock);
+        Box(mouth, "Roof", PrimitiveType.Cube, new Vector3(0f, Open + 0.4f, 2.3f), new Vector3(5.3f, 0.8f, 2.8f), rock);
+        Box(mouth, "BackWall", PrimitiveType.Cube, new Vector3(0f, (Open + 0.1f - Under) * 0.5f, 3.4f), new Vector3(4.6f, Open + 0.1f + Under, 0.4f), dark);
+        foreach (var (name, pos, size) in new[] { ("RockHeapL", new Vector3(-3.6f, 1.2f, 1.5f), new Vector3(3.2f, 2.6f, 3.4f)), ("RockHeapR", new Vector3(3.6f, 1.1f, 1.8f), new Vector3(3f, 2.4f, 3.2f)), ("RockTop", new Vector3(0f, 5.8f, 1.8f), new Vector3(5.5f, 2.4f, 4f)) })
+        {
+            var go = Box(mouth, name, PrimitiveType.Sphere, pos, size, rock, false);
+            var shape = go.AddComponent<MeshCollider>(); shape.sharedMesh = go.GetComponent<MeshFilter>().sharedMesh; shape.convex = true;
+        }
+    }
+
+    /// <summary>Renews only the stones of the cave mouth, where it stands; the room and everything else is not touched.</summary>
+    [MenuItem("Piggy/Rebuild only the cave mouth")]
+    public static string RebuildMouth()
+    {
+        var cave = GameObject.Find("Cave"); var mouth = cave != null ? cave.transform.Find("CaveMouth") : null;
+        if (mouth == null) return "no CaveMouth in the scene";
+        MouthRocks(mouth, Mat("M_CaveRock", new Color(0.24f, 0.22f, 0.22f)), Mat("M_CaveDark", new Color(0.01f, 0.01f, 0.01f), true));
+        EditorSceneManager.MarkSceneDirty(mouth.gameObject.scene);
+        return "cave mouth rebuilt";
+    }
+
     [MenuItem("Piggy/Build the cave in the scene")]
     public static string Build()
     {
@@ -72,13 +105,7 @@ public static class CaveBuilder
         var mouth = new GameObject("CaveMouth").transform; mouth.SetParent(root.transform, false);
         mouth.position = new Vector3(point.x, groundY, point.y);
         mouth.rotation = Quaternion.LookRotation(new Vector3(dir.x, 0f, dir.y));   // local +z = away from the plain, along the trail
-        Box(mouth, "PillarL", PrimitiveType.Cube, new Vector3(-2.3f, 2f, 0f), new Vector3(1.6f, 4f, 1.8f), rock);
-        Box(mouth, "PillarR", PrimitiveType.Cube, new Vector3(2.3f, 2f, 0f), new Vector3(1.6f, 4f, 1.8f), rock);
-        Box(mouth, "Lintel", PrimitiveType.Cube, new Vector3(0f, 4.5f, 0f), new Vector3(6.6f, 1.2f, 2.2f), rock);
-        Box(mouth, "RockHeapL", PrimitiveType.Sphere, new Vector3(-3.6f, 1.2f, 1.5f), new Vector3(3.2f, 2.6f, 3.4f), rock);
-        Box(mouth, "RockHeapR", PrimitiveType.Sphere, new Vector3(3.6f, 1.1f, 1.8f), new Vector3(3f, 2.4f, 3.2f), rock);
-        Box(mouth, "RockTop", PrimitiveType.Sphere, new Vector3(0f, 5.6f, 1.8f), new Vector3(5.5f, 2.4f, 4f), rock);
-        Box(mouth, "BackWall", PrimitiveType.Cube, new Vector3(0f, 2.2f, 3.4f), new Vector3(4.6f, 4.4f, 0.4f), dark);
+        MouthRocks(mouth, rock, dark);
         var enter = new GameObject("EntranceZone"); enter.transform.SetParent(mouth, false); enter.transform.localPosition = new Vector3(0f, 1.5f, 2.1f);
         var enterBox = enter.AddComponent<BoxCollider>(); enterBox.isTrigger = true; enterBox.size = new Vector3(3.4f, 3f, 1.4f);
         var enterTrigger = enter.AddComponent<CaveTrigger>(); enterTrigger.kind = CaveTrigger.Kind.Entrance; enterTrigger.cave = cave; enterTrigger.zone = enterBox;

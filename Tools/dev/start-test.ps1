@@ -16,8 +16,13 @@ unity command editor.playmode stop_scenario 2>&1 | Out-Null
 Ev "save-scene.cs" | Out-Null                                   # always save before Play (an unsaved scene blocks everything)
 Ev "autostart-once.cs" | Out-Null                              # the real main menu would wait for a click: let the test start the network by itself
 unity command editor.playmode start_scenario 2>&1 | Out-Null
-$deadline = (Get-Date).AddMinutes(6)
-do { Start-Sleep 3; $r = Ev "status.cs" } while ($r -notmatch "clients=4" -and (Get-Date) -lt $deadline)
+$join = (Join-Path $d "join.cs") -replace "\\", "/"
+$deadline = (Get-Date).AddMinutes(2)
+do {
+    Start-Sleep 2; $r = Ev "status.cs"
+    # a clone tries to join only once by itself, often before the host is ready: ask again the ones that are not in
+    if ($r -match "listening=True" -and $r -notmatch "clients=4") { foreach ($n in 2, 3, 4) { unity command --instance "Player $n" eval --file $join --result-only 2>&1 | Out-Null } }
+} while ($r -notmatch "clients=4" -and (Get-Date) -lt $deadline)
 "status: $r"
 if (-not $NoChoose) {
     Start-Sleep 3

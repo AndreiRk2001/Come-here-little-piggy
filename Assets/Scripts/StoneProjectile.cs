@@ -118,6 +118,7 @@ public class StoneProjectile : MonoBehaviour
         health.TakeDamage(damage, DeathCause.Stones);
         wolf.ServerSlow(slowSeconds, slowFactor);
         wolf.ServerStun(stunSeconds);
+        if (stunSeconds > 0f) wolf.ServerHitHard();   // a hard throw makes it let go of a Pig
         if (wolf.TryGetComponent(out WolfAttack wolfAttack)) wolfAttack.ServerCancelBlow();   // a hit breaks the Wolf's breath (and starts its cooldown)
 #if UNITY_EDITOR
         Debug.Log("[stone] HIT the Wolf: " + damage + " damage, stun " + stunSeconds + " s");
